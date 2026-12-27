@@ -1,5 +1,6 @@
 "use client";
 
+import { GenerateMcqDialog } from "./generate-mcq-dialog";
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -68,6 +69,7 @@ export function MaterialsClient({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [viewTarget, setViewTarget] = useState<MaterialRow | null>(null);
+  const [generateTarget, setGenerateTarget] = useState<MaterialRow | null>(null);
 
   async function handleUpload(e: React.FormEvent) {
     e.preventDefault();
@@ -251,6 +253,15 @@ export function MaterialsClient({
                         type="button"
                         variant="outline"
                         size="sm"
+                        disabled={busy || !row.extracted_text}
+                        onClick={() => setGenerateTarget(row)}
+                      >
+                        Generate MCQs
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
                         disabled={busy}
                         onClick={() => handleDelete(row)}
                       >
@@ -286,6 +297,11 @@ export function MaterialsClient({
           </div>
         </DialogContent>
       </Dialog>
+
+      <GenerateMcqDialog
+        material={generateTarget}
+        onClose={() => setGenerateTarget(null)}
+      />
     </div>
   );
 }
