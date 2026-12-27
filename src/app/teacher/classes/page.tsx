@@ -1,53 +1,50 @@
-import { Button } from "@/components/ui/button";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { Suspense } from "react";
+import { createClient } from "@/lib/supabase/server";
+import { ClassesClient, type ClassroomRow } from "./classes-client";
+import { ErrorState, LoadingState } from "@/components/shared/states";
 
-const SAMPLE_CLASSES = [
-  { code: "IT401-A", name: "Web Systems and Technologies", students: 38, joinCode: "QCU-4821" },
-  { code: "IT402-B", name: "Information Assurance", students: 35, joinCode: "QCU-9104" },
-];
+export const instant = false;
+
+async function ClassesData() {
+  const supabase = await createClient();
+  const { data: userData } = await supabase.auth.getUser();
+
+  if (!userData.user) {
+    return <ErrorState message="You must be signed in to view classes." />;
+  }
+
+  const { data: classrooms, error } = await supabase
+    .from("classrooms")
+    .select("id, name, section, join_code, archived_at, created_at, enrollments(count)")
+    .eq("teacher_id", userData.user.id)
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    return <ErrorState message={`Could not load classes: ${error.message}`} />;
+  }
+
+  const rows: ClassroomRow[] = (classrooms ?? []).map((c) => {
+    const enrollCount =
+      Array.isArray(c.enrollments) && c.enrollments[0]
+        ? Number((c.enrollments[0] as { count?: number }).count ?? 0)
+        : 0;
+    return {
+      id: c.id,
+      name: c.name,
+      section: c.section,
+      join_code: c.join_code,
+      archived_at: c.archived_at,
+      student_count: enrollCount,
+    };
+  });
+
+  return <ClassesClient initialClassrooms={rows} />;
+}
 
 export default function TeacherClassesPage() {
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold text-foreground">Classes</h1>
-          <p className="text-sm text-muted-foreground">
-            Sample data. Real classroom management is wired in M3.
-          </p>
-        </div>
-        <Button disabled>Create class</Button>
-      </div>
-
-      <div className="rounded-md border border-border bg-card">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Code</TableHead>
-              <TableHead>Class name</TableHead>
-              <TableHead>Students</TableHead>
-              <TableHead>Join code</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {SAMPLE_CLASSES.map((item) => (
-              <TableRow key={item.code}>
-                <TableCell className="font-mono text-xs">{item.code}</TableCell>
-                <TableCell>{item.name}</TableCell>
-                <TableCell>{item.students}</TableCell>
-                <TableCell className="font-mono text-xs">{item.joinCode}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-    </div>
+    <Suspense fallback={<LoadingState message="Loading classes..." />}>
+      <ClassesData />
+    </Suspense>
   );
 }

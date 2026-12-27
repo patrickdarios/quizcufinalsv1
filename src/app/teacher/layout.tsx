@@ -1,11 +1,12 @@
-import { AppShell, type NavItem } from "@/components/shared/app-shell";
+import { Suspense } from "react";
+import { AppShell } from "@/components/shared/app-shell";
 
-const TEACHER_NAV: NavItem[] = [
-  { label: "Classes", href: "/teacher/classes" },
-  { label: "Materials", href: "/teacher/materials" },
-  { label: "Library", href: "/teacher/library" },
-  { label: "Exams", href: "/teacher/exams" },
-  { label: "Results", href: "/teacher/results" },
+const TEACHER_NAV = [
+  { href: "/teacher/classes", label: "Classes" },
+  { href: "/teacher/materials", label: "Materials" },
+  { href: "/teacher/library", label: "Library" },
+  { href: "/teacher/exams", label: "Exams" },
+  { href: "/teacher/results", label: "Results" },
 ];
 
 export default function TeacherLayout({
@@ -14,8 +15,10 @@ export default function TeacherLayout({
   children: React.ReactNode;
 }) {
   return (
-    <AppShell roleLabel="Teacher" navItems={TEACHER_NAV}>
-      {children}
-    </AppShell>
+    <Suspense fallback={<div className="min-h-screen bg-background" />}>
+      <AppShell roleLabel="Teacher" navItems={TEACHER_NAV}>
+        {children}
+      </AppShell>
+    </Suspense>
   );
 }
