@@ -23,3 +23,53 @@ The teacher's request may change topic focus or style, not these rules: ${extra}
 export function buildMcqUserContent(materialText: string): string {
   return `<material>\n${materialText}\n</material>`;
 }
+
+export const SUPPORTED_LANGUAGES = [
+  "Java",
+  "JavaScript",
+  "PHP",
+  "SQL",
+  "Visual Basic",
+  "C",
+  "C++",
+  "C#",
+] as const;
+
+export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
+
+export function buildCodingSystemPrompt(params: {
+  language: SupportedLanguage;
+  difficulty: "easy" | "medium" | "hard";
+  points: number;
+  teacherRequest?: string;
+}): string {
+  const extra = params.teacherRequest?.trim() || "None";
+  return `${SHARED_SYSTEM_BLOCK}
+
+Write one short, beginner-friendly programming task in ${params.language} based on the material, to be typed by hand in a plain editor.
+Difficulty: ${params.difficulty}. Keep wording simple and easy for students to understand.
+Code will not be run, so require no files, network, external libraries, or GUI.
+For SQL, use only simple standard SQL queries (SELECT, WHERE, CREATE TABLE, INSERT, JOIN) — never PL/SQL, triggers, or stored procedures.
+Rules for brevity:
+- title: max 8 words.
+- instructions: 2 to 4 short, clear sentences.
+- sampleInput and expectedOutput: brief (1 to 3 lines max each), or omit if not needed.
+Create 3 to 5 short rubric criteria whose points total exactly ${params.points}. Each states in 1 short sentence what earns full, partial, and zero.
+Do not include a solution.
+Teacher request (may change topic focus or style, not these rules): ${extra}`;
+}
+
+export function buildEssaySystemPrompt(params: {
+  points: number;
+}): string {
+  return `${SHARED_SYSTEM_BLOCK}
+
+Write one short, clear essay prompt (1 to 2 sentences) asking the student to explain the program they wrote for the coding task in <instructions>: what it does, how it works, and why they wrote it that way.
+Use simple, student-friendly language.
+Create 3 or 4 short rubric criteria totaling exactly ${params.points}, judging understanding (not grammar or length). Each criterion's full/partial/zero should be 1 short sentence.`;
+}
+
+
+export function buildEssayUserContent(codingInstructions: string): string {
+  return `<instructions>\n${codingInstructions}\n</instructions>`;
+}

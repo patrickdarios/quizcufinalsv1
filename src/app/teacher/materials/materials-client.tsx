@@ -1,5 +1,6 @@
 "use client";
 
+import { GenerateCodingEssayDialog } from "./generate-coding-essay-dialog";
 import { GenerateMcqDialog } from "./generate-mcq-dialog";
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
@@ -70,6 +71,7 @@ export function MaterialsClient({
   const [notice, setNotice] = useState<string | null>(null);
   const [viewTarget, setViewTarget] = useState<MaterialRow | null>(null);
   const [generateTarget, setGenerateTarget] = useState<MaterialRow | null>(null);
+  const [codingEssayTarget, setCodingEssayTarget] = useState<MaterialRow | null>(null);
 
   async function handleUpload(e: React.FormEvent) {
     e.preventDefault();
@@ -262,6 +264,15 @@ export function MaterialsClient({
                         type="button"
                         variant="outline"
                         size="sm"
+                        disabled={busy || !row.extracted_text}
+                        onClick={() => setCodingEssayTarget(row)}
+                      >
+                        Coding &amp; Essay
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
                         disabled={busy}
                         onClick={() => handleDelete(row)}
                       >
@@ -301,6 +312,10 @@ export function MaterialsClient({
       <GenerateMcqDialog
         material={generateTarget}
         onClose={() => setGenerateTarget(null)}
+      />
+      <GenerateCodingEssayDialog
+        material={codingEssayTarget}
+        onClose={() => setCodingEssayTarget(null)}
       />
     </div>
   );
