@@ -54,6 +54,18 @@ export async function GET(request: Request) {
     return NextResponse.redirect(`${origin}/?error=profile_failed`);
   }
 
+  // Link any pending email invitations for this account
+  const { error: linkError } = await admin
+    .from("enrollments")
+    .update({ student_id: data.user.id })
+    .ilike("student_email", email)
+    .is("student_id", null);
+
+  if (linkError) {
+    console.error("[auth/callback] enrollment link failed:", linkError);
+  }
+
+
   const destination = role === "teacher" ? "/teacher/classes" : "/student/classes";
   return NextResponse.redirect(`${origin}${destination}`);
 }
