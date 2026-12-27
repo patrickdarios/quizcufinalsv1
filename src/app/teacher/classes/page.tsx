@@ -1,3 +1,4 @@
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { ClassesClient, type ClassroomRow } from "./classes-client";
@@ -6,6 +7,7 @@ import { ErrorState, LoadingState } from "@/components/shared/states";
 export const instant = false;
 
 async function ClassesData() {
+  await connection();
   const supabase = await createClient();
   const { data: userData } = await supabase.auth.getUser();
 

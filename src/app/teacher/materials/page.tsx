@@ -1,23 +1,46 @@
-import { Button } from "@/components/ui/button";
-import { EmptyState } from "@/components/shared/states";
+import { Suspense } from "react";
+import { connection } from "next/server";
+import { createClient } from "@/lib/supabase/server";
+import { ErrorState, LoadingState } from "@/components/shared/states";
+import { MaterialsClient, type MaterialRow } from "./materials-client";
+
+export const instant = false;
+
+async function MaterialsData() {
+  await connection();
+  const supabase = await createClient();
+  const { data: userData } = await supabase.auth.getUser();
+
+  if (!userData.user) {
+    return <ErrorState message="You must be signed in to view materials." />;
+  }
+
+  const { data: materials, error } = await supabase
+    .from("materials")
+    .select(
+      "id, title, storage_path, mime_type, size_bytes, extracted_text, created_at"
+    )
+    .eq("teacher_id", userData.user.id)
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    return (
+      <ErrorState message={`Could not load materials: ${error.message}`} />
+    );
+  }
+
+  return (
+    <MaterialsClient
+      teacherId={userData.user.id}
+      initialMaterials={(materials ?? []) as MaterialRow[]}
+    />
+  );
+}
 
 export default function TeacherMaterialsPage() {
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold text-foreground">Materials</h1>
-          <p className="text-sm text-muted-foreground">
-            Sample data. PDF, DOCX, and PPTX uploads are wired in M4.
-          </p>
-        </div>
-        <Button disabled>Upload material</Button>
-      </div>
-
-      <EmptyState
-        title="No materials uploaded (sample state)"
-        description="Upload a PDF, DOCX, or PPTX file to extract text and generate questions."
-      />
-    </div>
+    <Suspense fallback={<LoadingState message="Loading materials..." />}>
+      <MaterialsData />
+    </Suspense>
   );
 }
