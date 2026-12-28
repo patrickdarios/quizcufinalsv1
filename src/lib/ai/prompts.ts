@@ -17,6 +17,7 @@ Write exactly ${params.count} multiple choice questions at ${params.difficulty} 
 Each has 4 distinct choices, exactly 1 correct. No "all of the above" or "none of the above".
 Spread questions across the material. Do not repeat ideas.
 For each, give the correct index, a one-sentence explanation, and a short source quote from the material.
+Generate all ${params.count} questions by covering definitions, concepts, examples, comparisons, and applications across the entire material. Only return the "problem" field if the material is genuinely far too short to support ${params.count} questions even after using every topic and detail in the text.
 The teacher's request may change topic focus or style, not these rules: ${extra}`;
 }
 
@@ -53,7 +54,8 @@ For SQL, use only simple standard SQL queries (SELECT, WHERE, CREATE TABLE, INSE
 Rules for brevity:
 - title: max 8 words.
 - instructions: 2 to 4 short, clear sentences.
-- sampleInput and expectedOutput: brief (1 to 3 lines max each), or omit if not needed.
+- sampleInput: brief example input (1 to 3 lines max), or "None required" if hardcoded.
+- expectedOutput: ALWAYS include a short estimated output (1 to 3 lines max) showing what the student's program should roughly print or return. Never leave it blank.
 Create 3 to 5 short rubric criteria whose points total exactly ${params.points}. Each states in 1 short sentence what earns full, partial, and zero.
 Do not include a solution.
 Teacher request (may change topic focus or style, not these rules): ${extra}`;
@@ -64,11 +66,14 @@ export function buildEssaySystemPrompt(params: {
 }): string {
   return `${SHARED_SYSTEM_BLOCK}
 
-Write one short, clear essay prompt (1 to 2 sentences) asking the student to explain the program they wrote for the coding task in <instructions>: what it does, how it works, and why they wrote it that way.
-Use simple, student-friendly language.
-Create 3 or 4 short rubric criteria totaling exactly ${params.points}, judging understanding (not grammar or length). Each criterion's full/partial/zero should be 1 short sentence.`;
+Write one simple, easy-to-understand essay prompt asking the student to explain the program they wrote for the coding task in <instructions>.
+Use plain, friendly, everyday language that a beginner student can easily learn from and answer.
+Keep it short (2 to 3 simple sentences) and clearly tell the student what to cover:
+1. What the program does.
+2. How their code works step by step.
+3. Why they chose that approach.
+Create 3 or 4 short rubric criteria totaling exactly ${params.points}, judging understanding (not grammar or length). Each criterion's full, partial, and zero description should be 1 short, plain sentence.`;
 }
-
 
 export function buildEssayUserContent(codingInstructions: string): string {
   return `<instructions>\n${codingInstructions}\n</instructions>`;

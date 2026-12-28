@@ -12,23 +12,17 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import {
   generateCodingAction,
   generateEssayAction,
+  saveCodingDraftAction,
+  saveEssayDraftAction,
   type GeneratedCodingTask,
   type GeneratedEssayTask,
   type RubricItem,
 } from "./generate-coding-essay-actions";
 import type { MaterialRow } from "./materials-client";
 
-const SECTION_MAX_CHARS = 12_000;
+const SECTION_MAX_CHARS = 45_000;
 const LANGUAGES = [
   "Java",
   "JavaScript",
@@ -40,67 +34,84 @@ const LANGUAGES = [
   "C#",
 ] as const;
 
-function RubricTable({
+function EditableRubric({
   rubric,
-  totalPoints,
+  onChange,
+  disabled,
 }: {
   rubric: RubricItem[];
-  totalPoints: number;
+  onChange: (next: RubricItem[]) => void;
+  disabled: boolean;
 }) {
-  const computedSum = rubric.reduce((acc, r) => acc + r.points, 0);
+  const computedSum = rubric.reduce(
+    (acc, r) => acc + (Number(r.points) || 0),
+    0
+  );
+
+  function updateItem(index: number, patch: Partial<RubricItem>) {
+    onChange(rubric.map((r, i) => (i === index ? { ...r, ...patch } : r)));
+  }
+
   return (
-    <div className="space-y-2">
-      <div className="rounded-md border border-border bg-card">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Criterion</TableHead>
-              <TableHead className="w-16 text-right">Pts</TableHead>
-              <TableHead>Full / Partial / Zero</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rubric.map((r, i) => (
-              <TableRow key={i}>
-                <TableCell className="align-top text-xs font-medium text-foreground">
-                  {r.criterion}
-                </TableCell>
-                <TableCell className="align-top text-right font-mono text-xs">
-                  {r.points}
-                </TableCell>
-                <TableCell className="space-y-1 text-xs text-muted-foreground">
-                  <p>
-                    <span className="font-medium text-foreground">Full:</span>{" "}
-                    {r.full}
-                  </p>
-                  <p>
-                    <span className="font-medium text-foreground">
-                      Partial:
-                    </span>{" "}
-                    {r.partial}
-                  </p>
-                  <p>
-                    <span className="font-medium text-foreground">Zero:</span>{" "}
-                    {r.zero}
-                  </p>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <Label>Scoring rubric</Label>
+        <span className="font-mono text-xs text-foreground">
+          Total: {computedSum} pts
+        </span>
       </div>
-      <p className="text-right font-mono text-xs text-foreground">
-        Rubric total: {computedSum} / {totalPoints} pts
-      </p>
+      {rubric.map((r, i) => (
+        <div
+          key={i}
+          className="space-y-2 rounded-md border border-border bg-background p-3"
+        >
+          <div className="flex gap-2">
+            <Input
+              value={r.criterion}
+              onChange={(e) => updateItem(i, { criterion: e.target.value })}
+              placeholder="Criterion name"
+              disabled={disabled}
+            />
+            <Input
+              type="number"
+              min={1}
+              value={r.points}
+              onChange={(e) =>
+                updateItem(i, { points: Number(e.target.value) || 1 })
+              }
+              className="w-24"
+              disabled={disabled}
+            />
+          </div>
+          <Input
+            value={r.full}
+            onChange={(e) => updateItem(i, { full: e.target.value })}
+            placeholder="Full credit"
+            disabled={disabled}
+          />
+          <Input
+            value={r.partial}
+            onChange={(e) => updateItem(i, { partial: e.target.value })}
+            placeholder="Partial credit"
+            disabled={disabled}
+          />
+          <Input
+            value={r.zero}
+            onChange={(e) => updateItem(i, { zero: e.target.value })}
+            placeholder="Zero credit"
+            disabled={disabled}
+          />
+        </div>
+      ))}
     </div>
   );
 }
 
 export function GenerateCodingEssayDialog({
-  material,
+  materials,
   onClose,
 }: {
-  material: MaterialRow | null;
+  materials: MaterialRow[];
   onClose: () => void;
 }) {
   const [language, setLanguage] = useState<(typeof LANGUAGES)[number]>("Java");
@@ -113,10 +124,10 @@ export function GenerateCodingEssayDialog({
   const [teacherRequest, setTeacherRequest] = useState("");
 
   const [busyCoding, setBusyCoding] = useState(false);
-  const [busyEssay, setBusyEssay] = useState(false);
+  const [savingCoding, setSavingCoding] = useState(false);
   const [codingError, setCodingError] = useState<string | null>(null);
-  const [essayError, setEssayError] = useState<string | null>(null);
-
+  const [codingNotice, setCodingNotice] = useState<string | null>(null);
+  const [codingLibraryTitle, setCodingLibraryTitle] = useState("");
   const [codingTask, setCodingTask] = useState<GeneratedCodingTask | null>(
     null
   );
@@ -125,6 +136,11 @@ export function GenerateCodingEssayDialog({
     durationMs: number;
   } | null>(null);
 
+  const [busyEssay, setBusyEssay] = useState(false);
+  const [savingEssay, setSavingEssay] = useState(false);
+  const [essayError, setEssayError] = useState<string | null>(null);
+  const [essayNotice, setEssayNotice] = useState<string | null>(null);
+  const [essayLibraryTitle, setEssayLibraryTitle] = useState("");
   const [essayInstructions, setEssayInstructions] = useState("");
   const [essayTask, setEssayTask] = useState<GeneratedEssayTask | null>(null);
   const [essayMeta, setEssayMeta] = useState<{
@@ -132,17 +148,39 @@ export function GenerateCodingEssayDialog({
     durationMs: number;
   } | null>(null);
 
-  const textLength = material?.extracted_text?.length ?? 0;
+  const open = materials.length > 0;
+  const primaryMaterial = materials[0] ?? null;
+  const materialIds = materials.map((m) => m.id);
+  const sourceLabel =
+    materials.length === 1
+      ? materials[0].title ?? "Untitled"
+      : `${materials.length} files (${materials.map((m) => m.title || "Untitled").join(", ")})`;
+  const textLength = materials.reduce(
+    (sum, m) => sum + (m.extracted_text?.length ?? 0),
+    0
+  );
   const totalSections = Math.max(1, Math.ceil(textLength / SECTION_MAX_CHARS));
 
-  function handleOpenChange(open: boolean) {
-    if (!open) {
-      setCodingError(null);
-      setEssayError(null);
-      setCodingTask(null);
-      setCodingMeta(null);
-      setEssayTask(null);
-      setEssayMeta(null);
+  function discardCoding() {
+    setCodingTask(null);
+    setCodingMeta(null);
+    setCodingError(null);
+    setCodingNotice(null);
+    setCodingLibraryTitle("");
+  }
+
+  function discardEssay() {
+    setEssayTask(null);
+    setEssayMeta(null);
+    setEssayError(null);
+    setEssayNotice(null);
+    setEssayLibraryTitle("");
+  }
+
+  function handleOpenChange(nextOpen: boolean) {
+    if (!nextOpen) {
+      discardCoding();
+      discardEssay();
       setEssayInstructions("");
       setSectionIndex(0);
       onClose();
@@ -151,15 +189,14 @@ export function GenerateCodingEssayDialog({
 
   async function handleGenerateCoding(e: React.FormEvent) {
     e.preventDefault();
-    if (!material) return;
+    if (!primaryMaterial) return;
 
     setBusyCoding(true);
-    setCodingError(null);
-    setCodingTask(null);
-    setCodingMeta(null);
+    discardCoding();
 
     const res = await generateCodingAction({
-      materialId: material.id,
+      materialId: primaryMaterial.id,
+      materialIds,
       sectionIndex,
       language,
       difficulty,
@@ -175,16 +212,36 @@ export function GenerateCodingEssayDialog({
     }
 
     setCodingTask(res.task);
+    setCodingLibraryTitle(`${res.task.title} (${res.task.language})`);
     setCodingMeta({ model: res.model, durationMs: res.durationMs });
     setEssayInstructions(res.task.instructions);
+  }
+
+  async function handleSaveCoding() {
+    if (!primaryMaterial || !codingTask) return;
+    setSavingCoding(true);
+    setCodingError(null);
+    setCodingNotice(null);
+
+    const res = await saveCodingDraftAction({
+      materialId: primaryMaterial.id,
+      libraryTitle: codingLibraryTitle,
+      modelName: codingMeta?.model ?? null,
+      task: codingTask,
+    });
+
+    setSavingCoding(false);
+    if (!res.ok) {
+      setCodingError(res.error);
+      return;
+    }
+    setCodingNotice("Coding task saved to your Library.");
   }
 
   async function handleGenerateEssay(e: React.FormEvent) {
     e.preventDefault();
     setBusyEssay(true);
-    setEssayError(null);
-    setEssayTask(null);
-    setEssayMeta(null);
+    discardEssay();
 
     const res = await generateEssayAction({
       codingInstructions: essayInstructions,
@@ -199,21 +256,43 @@ export function GenerateCodingEssayDialog({
     }
 
     setEssayTask(res.task);
+    setEssayLibraryTitle(`Essay Prompt (${res.task.totalPoints} pts)`);
     setEssayMeta({ model: res.model, durationMs: res.durationMs });
   }
 
+  async function handleSaveEssay() {
+    if (!essayTask) return;
+    setSavingEssay(true);
+    setEssayError(null);
+    setEssayNotice(null);
+
+    const res = await saveEssayDraftAction({
+      libraryTitle: essayLibraryTitle,
+      codingInstructions: essayInstructions,
+      modelName: essayMeta?.model ?? null,
+      task: essayTask,
+    });
+
+    setSavingEssay(false);
+    if (!res.ok) {
+      setEssayError(res.error);
+      return;
+    }
+    setEssayNotice("Essay prompt saved to your Library.");
+  }
+
   return (
-    <Dialog open={Boolean(material)} onOpenChange={handleOpenChange}>
-      <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent className="max-h-[90vh] w-[95vw] overflow-y-auto sm:max-w-5xl">
         <DialogHeader>
           <DialogTitle>Generate Coding Task &amp; Essay Prompt</DialogTitle>
           <DialogDescription>
-            Source: {material?.title ?? "—"} ({textLength.toLocaleString()}{" "}
-            characters extracted)
+            Source: {sourceLabel} ({textLength.toLocaleString()} characters
+            extracted)
           </DialogDescription>
         </DialogHeader>
 
-        {/* Section 1: Coding Task (Prompt B) */}
+        {/* Section 1: Coding Task */}
         <form
           onSubmit={handleGenerateCoding}
           className="flex flex-col gap-3 rounded-md border border-border bg-card p-4"
@@ -230,7 +309,7 @@ export function GenerateCodingEssayDialog({
                 onChange={(e) =>
                   setLanguage(e.target.value as (typeof LANGUAGES)[number])
                 }
-                disabled={busyCoding}
+                disabled={busyCoding || savingCoding}
                 className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground"
               >
                 {LANGUAGES.map((lang) => (
@@ -249,7 +328,7 @@ export function GenerateCodingEssayDialog({
                 onChange={(e) =>
                   setDifficulty(e.target.value as "easy" | "medium" | "hard")
                 }
-                disabled={busyCoding}
+                disabled={busyCoding || savingCoding}
                 className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground"
               >
                 <option value="easy">Easy</option>
@@ -267,7 +346,7 @@ export function GenerateCodingEssayDialog({
                 max={100}
                 value={codingPoints}
                 onChange={(e) => setCodingPoints(Number(e.target.value) || 20)}
-                disabled={busyCoding}
+                disabled={busyCoding || savingCoding}
                 required
               />
             </div>
@@ -280,7 +359,7 @@ export function GenerateCodingEssayDialog({
                 id="coding-section"
                 value={sectionIndex}
                 onChange={(e) => setSectionIndex(Number(e.target.value))}
-                disabled={busyCoding}
+                disabled={busyCoding || savingCoding}
                 className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground"
               >
                 {Array.from({ length: totalSections }, (_, idx) => (
@@ -293,24 +372,23 @@ export function GenerateCodingEssayDialog({
           )}
 
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="coding-req">Extra request (optional)</Label>
+            <Label htmlFor="coding-req">Extra instructions (optional)</Label>
             <Input
               id="coding-req"
               value={teacherRequest}
               onChange={(e) => setTeacherRequest(e.target.value)}
-              placeholder="e.g., Use basic loops and conditionals"
-              disabled={busyCoding}
+              placeholder="Example: Use simple SELECT and JOIN queries"
+              disabled={busyCoding || savingCoding}
             />
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" size="sm" disabled={busyCoding}>
-              {busyCoding ? "Generating..." : "Generate coding task"}
+            <Button type="submit" size="sm" disabled={busyCoding || savingCoding}>
+              {busyCoding ? "Generating..." : "Generate Coding Task"}
             </Button>
             {codingMeta && (
               <span className="font-mono text-xs text-muted-foreground">
-                {codingMeta.model} · {(codingMeta.durationMs / 1000).toFixed(1)}
-                s
+                {codingMeta.model} · {(codingMeta.durationMs / 1000).toFixed(1)}s
               </span>
             )}
             {codingError && (
@@ -321,48 +399,128 @@ export function GenerateCodingEssayDialog({
           </div>
 
           {codingTask && (
-            <div className="mt-2 space-y-3 border-t border-border pt-3">
-              <div>
-                <p className="text-sm font-semibold text-foreground">
-                  {codingTask.title} ({codingTask.language})
-                </p>
-                <p className="mt-1 whitespace-pre-wrap text-xs text-foreground">
-                  {codingTask.instructions}
-                </p>
-              </div>
-              {(codingTask.sampleInput || codingTask.expectedOutput) && (
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {codingTask.sampleInput && (
-                    <div className="rounded-md border border-border bg-background p-2 font-mono text-xs">
-                      <p className="mb-1 font-sans font-medium text-foreground">
-                        Sample input
-                      </p>
-                      <pre className="whitespace-pre-wrap">
-                        {codingTask.sampleInput}
-                      </pre>
-                    </div>
-                  )}
-                  {codingTask.expectedOutput && (
-                    <div className="rounded-md border border-border bg-background p-2 font-mono text-xs">
-                      <p className="mb-1 font-sans font-medium text-foreground">
-                        Expected output
-                      </p>
-                      <pre className="whitespace-pre-wrap">
-                        {codingTask.expectedOutput}
-                      </pre>
-                    </div>
-                  )}
+            <div className="mt-2 space-y-4 border-t border-border pt-4">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div className="flex flex-1 flex-col gap-1.5">
+                  <Label htmlFor="coding-lib-title">Title for Library</Label>
+                  <Input
+                    id="coding-lib-title"
+                    value={codingLibraryTitle}
+                    onChange={(e) => {
+                      setCodingLibraryTitle(e.target.value);
+                      setCodingNotice(null);
+                    }}
+                    disabled={savingCoding}
+                  />
                 </div>
-              )}
-              <RubricTable
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={savingCoding}
+                    onClick={discardCoding}
+                  >
+                    Discard
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={savingCoding}
+                    onClick={handleSaveCoding}
+                  >
+                    {savingCoding ? "Saving..." : "Save to Library"}
+                  </Button>
+                </div>
+                {codingNotice && (
+                  <p className="w-full text-xs font-medium text-foreground">
+                    {codingNotice}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="coding-task-title">Task title</Label>
+                <Input
+                  id="coding-task-title"
+                  value={codingTask.title}
+                  onChange={(e) => {
+                    setCodingTask({ ...codingTask, title: e.target.value });
+                    setCodingNotice(null);
+                  }}
+                  disabled={savingCoding}
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="coding-task-inst">Student instructions</Label>
+                <textarea
+                  id="coding-task-inst"
+                  rows={3}
+                  value={codingTask.instructions}
+                  onChange={(e) => {
+                    setCodingTask({
+                      ...codingTask,
+                      instructions: e.target.value,
+                    });
+                    setEssayInstructions(e.target.value);
+                    setCodingNotice(null);
+                  }}
+                  disabled={savingCoding}
+                  className="w-full rounded-md border border-input bg-background p-2 text-sm text-foreground"
+                />
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="coding-sample-in">Sample input</Label>
+                  <textarea
+                    id="coding-sample-in"
+                    rows={3}
+                    value={codingTask.sampleInput ?? ""}
+                    onChange={(e) => {
+                      setCodingTask({
+                        ...codingTask,
+                        sampleInput: e.target.value,
+                      });
+                      setCodingNotice(null);
+                    }}
+                    disabled={savingCoding}
+                    className="w-full rounded-md border border-input bg-background p-2 font-mono text-xs text-foreground"
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="coding-sample-out">Estimated output</Label>
+                  <textarea
+                    id="coding-sample-out"
+                    rows={3}
+                    value={codingTask.expectedOutput ?? ""}
+                    onChange={(e) => {
+                      setCodingTask({
+                        ...codingTask,
+                        expectedOutput: e.target.value,
+                      });
+                      setCodingNotice(null);
+                    }}
+                    disabled={savingCoding}
+                    className="w-full rounded-md border border-input bg-background p-2 font-mono text-xs text-foreground"
+                  />
+                </div>
+              </div>
+
+              <EditableRubric
                 rubric={codingTask.rubric}
-                totalPoints={codingTask.totalPoints}
+                onChange={(next) => {
+                  setCodingTask({ ...codingTask, rubric: next });
+                  setCodingNotice(null);
+                }}
+                disabled={savingCoding}
               />
             </div>
           )}
         </form>
 
-        {/* Section 2: Essay Prompt (Prompt C) */}
+        {/* Section 2: Essay Prompt */}
         <form
           onSubmit={handleGenerateEssay}
           className="flex flex-col gap-3 rounded-md border border-border bg-card p-4"
@@ -380,14 +538,14 @@ export function GenerateCodingEssayDialog({
               value={essayInstructions}
               onChange={(e) => setEssayInstructions(e.target.value)}
               placeholder="Generate a coding task above, or paste coding instructions here..."
-              disabled={busyEssay}
-              className="w-full rounded-md border border-input bg-background p-2 text-xs text-foreground"
+              disabled={busyEssay || savingEssay}
+              className="w-full rounded-md border border-input bg-background p-2 text-sm text-foreground"
               required
             />
           </div>
 
           <div className="flex flex-wrap items-end gap-3">
-            <div className="flex w-40 flex-col gap-1.5">
+            <div className="flex w-44 flex-col gap-1.5">
               <Label htmlFor="essay-pts">Total points (4–100)</Label>
               <Input
                 id="essay-pts"
@@ -396,16 +554,16 @@ export function GenerateCodingEssayDialog({
                 max={100}
                 value={essayPoints}
                 onChange={(e) => setEssayPoints(Number(e.target.value) || 10)}
-                disabled={busyEssay}
+                disabled={busyEssay || savingEssay}
                 required
               />
             </div>
             <Button
               type="submit"
               size="sm"
-              disabled={busyEssay || !essayInstructions.trim()}
+              disabled={busyEssay || savingEssay || !essayInstructions.trim()}
             >
-              {busyEssay ? "Generating..." : "Generate essay prompt"}
+              {busyEssay ? "Generating..." : "Generate Essay Prompt"}
             </Button>
             {essayMeta && (
               <span className="font-mono text-xs text-muted-foreground">
@@ -420,13 +578,70 @@ export function GenerateCodingEssayDialog({
           </div>
 
           {essayTask && (
-            <div className="mt-2 space-y-3 border-t border-border pt-3">
-              <p className="whitespace-pre-wrap text-xs text-foreground">
-                {essayTask.prompt}
-              </p>
-              <RubricTable
+            <div className="mt-2 space-y-4 border-t border-border pt-4">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div className="flex flex-1 flex-col gap-1.5">
+                  <Label htmlFor="essay-lib-title">Title for Library</Label>
+                  <Input
+                    id="essay-lib-title"
+                    value={essayLibraryTitle}
+                    onChange={(e) => {
+                      setEssayLibraryTitle(e.target.value);
+                      setEssayNotice(null);
+                    }}
+                    disabled={savingEssay}
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={savingEssay}
+                    onClick={discardEssay}
+                  >
+                    Discard
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={savingEssay}
+                    onClick={handleSaveEssay}
+                  >
+                    {savingEssay ? "Saving..." : "Save to Library"}
+                  </Button>
+                </div>
+                {essayNotice && (
+                  <p className="w-full text-xs font-medium text-foreground">
+                    {essayNotice}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="essay-prompt-draft">
+                  Essay prompt for students
+                </Label>
+                <textarea
+                  id="essay-prompt-draft"
+                  rows={4}
+                  value={essayTask.prompt}
+                  onChange={(e) => {
+                    setEssayTask({ ...essayTask, prompt: e.target.value });
+                    setEssayNotice(null);
+                  }}
+                  disabled={savingEssay}
+                  className="w-full rounded-md border border-input bg-background p-2 text-sm text-foreground"
+                />
+              </div>
+
+              <EditableRubric
                 rubric={essayTask.rubric}
-                totalPoints={essayTask.totalPoints}
+                onChange={(next) => {
+                  setEssayTask({ ...essayTask, rubric: next });
+                  setEssayNotice(null);
+                }}
+                disabled={savingEssay}
               />
             </div>
           )}

@@ -1,5 +1,6 @@
 "use server";
 
+import { logAiRequest, saveGeneration } from "@/app/teacher/library/actions";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { callGeminiJson } from "@/lib/ai/gemini";
@@ -12,7 +13,7 @@ import {
   type SupportedLanguage,
 } from "@/lib/ai/prompts";
 
-const SECTION_MAX_CHARS = 12_000;
+const SECTION_MAX_CHARS = 45_000;
 
 const RubricItemSchema = z.object({
   criterion: z.string().min(1),
@@ -66,7 +67,7 @@ const CODING_GEMINI_RESPONSE_SCHEMA = {
       maxItems: 5,
     },
   },
-  required: ["title", "instructions", "rubric"],
+  required: ["title", "instructions", "sampleInput", "expectedOutput", "rubric"],
 };
 
 const ESSAY_GEMINI_RESPONSE_SCHEMA = {
@@ -82,7 +83,6 @@ const ESSAY_GEMINI_RESPONSE_SCHEMA = {
   },
   required: ["prompt", "rubric"],
 };
-
 
 export type RubricItem = z.infer<typeof RubricItemSchema>;
 
@@ -106,6 +106,56 @@ function sliceSection(text: string, sectionIndex: number): string {
   if (text.length <= SECTION_MAX_CHARS) return text;
   const start = sectionIndex * SECTION_MAX_CHARS;
   return text.slice(start, start + SECTION_MAX_CHARS);
+}
+
+async function loadCombinedMaterialText(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  teacherId: string,
+  ids: string[]
+): Promise<
+  | { ok: true; combinedText: string; primaryId: string; titles: string[] }
+  | { ok: false; error: string }
+> {
+  const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    return { ok: false, error: "Please select at least one material." };
+  }
+
+  const { data: rows, error } = await supabase
+    .from("materials")
+    .select("id, title, extracted_text")
+    .in("id", uniqueIds)
+    .eq("teacher_id", teacherId);
+
+  if (error || !rows || rows.length === 0) {
+    return {
+      ok: false,
+      error: "Selected materials not found or you do not own them.",
+    };
+  }
+
+  const parts = rows
+    .map((r) => {
+      const txt = (r.extracted_text ?? "").trim();
+      if (!txt) return null;
+      return `--- Source: ${r.title || "Untitled"} ---\n${txt}`;
+    })
+    .filter((p): p is string => p !== null);
+
+  if (parts.length === 0) {
+    return {
+      ok: false,
+      error:
+        "Selected materials have no readable text to generate a coding task from.",
+    };
+  }
+
+  return {
+    ok: true,
+    combinedText: parts.join("\n\n"),
+    primaryId: rows[0].id,
+    titles: rows.map((r) => r.title || "Untitled"),
+  };
 }
 
 async function requireTeacher() {
@@ -134,6 +184,7 @@ async function requireTeacher() {
 
 export async function generateCodingAction(input: {
   materialId: string;
+  materialIds?: string[];
   sectionIndex?: number;
   language: string;
   difficulty: "easy" | "medium" | "hard";
@@ -163,27 +214,20 @@ export async function generateCodingAction(input: {
     return { ok: false, error: auth.error ?? "Unauthorized." };
   }
 
-  const { data: material, error: matError } = await auth.supabase
-    .from("materials")
-    .select("id, extracted_text")
-    .eq("id", input.materialId)
-    .eq("teacher_id", auth.userId)
-    .maybeSingle();
+  const targetIds =
+    input.materialIds && input.materialIds.length > 0
+      ? input.materialIds
+      : [input.materialId];
 
-  if (matError || !material) {
-    return { ok: false, error: "Material not found or you do not own it." };
-  }
-
-  const fullText = (material.extracted_text ?? "").trim();
-  if (!fullText) {
-    return {
-      ok: false,
-      error: "This material has no readable text to generate a coding task from.",
-    };
-  }
+  const loaded = await loadCombinedMaterialText(
+    auth.supabase,
+    auth.userId,
+    targetIds
+  );
+  if (!loaded.ok) return { ok: false, error: loaded.error };
 
   const selectedText = sliceSection(
-    fullText,
+    loaded.combinedText,
     Math.max(0, Math.floor(input.sectionIndex ?? 0))
   );
 
@@ -198,6 +242,14 @@ export async function generateCodingAction(input: {
     responseSchema: CODING_GEMINI_RESPONSE_SCHEMA,
     zodSchema: CodingResponseSchema,
     purpose: "generate_coding",
+  });
+
+  await logAiRequest({
+    teacherId: auth.userId,
+    purpose: "generate_coding",
+    modelName: result.model,
+    status: result.ok ? "ok" : result.rateLimited ? "rate_limited" : "error",
+    errorMessage: result.ok ? null : result.error,
   });
 
   if (!result.ok) return { ok: false, error: result.error };
@@ -228,6 +280,13 @@ export async function generateCodingAction(input: {
     };
   }
 
+  if (!result.data.expectedOutput?.trim()) {
+    return {
+      ok: false,
+      error: "AI omitted the estimated output. Please try generating again.",
+    };
+  }
+
   return {
     ok: true,
     model: result.model,
@@ -236,7 +295,7 @@ export async function generateCodingAction(input: {
       title: result.data.title.trim(),
       instructions: result.data.instructions.trim(),
       sampleInput: result.data.sampleInput?.trim() || undefined,
-      expectedOutput: result.data.expectedOutput?.trim() || undefined,
+      expectedOutput: result.data.expectedOutput.trim(),
       rubric,
       totalPoints: sum,
       language,
@@ -270,8 +329,8 @@ export async function generateEssayAction(input: {
   }
 
   const auth = await requireTeacher();
-  if (auth.error) {
-    return { ok: false, error: auth.error };
+  if (auth.error || !auth.userId) {
+    return { ok: false, error: auth.error ?? "Unauthorized." };
   }
 
   const result = await callGeminiJson({
@@ -280,6 +339,14 @@ export async function generateEssayAction(input: {
     responseSchema: ESSAY_GEMINI_RESPONSE_SCHEMA,
     zodSchema: EssayResponseSchema,
     purpose: "generate_essay",
+  });
+
+  await logAiRequest({
+    teacherId: auth.userId,
+    purpose: "generate_essay",
+    modelName: result.model,
+    status: result.ok ? "ok" : result.rateLimited ? "rate_limited" : "error",
+    errorMessage: result.ok ? null : result.error,
   });
 
   if (!result.ok) return { ok: false, error: result.error };
@@ -320,4 +387,70 @@ export async function generateEssayAction(input: {
       totalPoints: sum,
     },
   };
+}
+
+export async function saveCodingDraftAction(input: {
+  materialId: string;
+  libraryTitle: string;
+  modelName?: string | null;
+  task: GeneratedCodingTask;
+}): Promise<{ ok: true; savedId: string } | { ok: false; error: string }> {
+  const auth = await requireTeacher();
+  if (auth.error || !auth.userId) {
+    return { ok: false, error: auth.error ?? "Unauthorized." };
+  }
+
+  const totalPoints = input.task.rubric.reduce(
+    (sum, r) => sum + (Number(r.points) || 0),
+    0
+  );
+
+  const saved = await saveGeneration({
+    teacherId: auth.userId,
+    materialId: input.materialId,
+    kind: "coding",
+    title:
+      input.libraryTitle.trim() ||
+      `${input.task.title} (${input.task.language})`,
+    payload: {
+      ...input.task,
+      totalPoints,
+    } as unknown as Record<string, unknown>,
+    modelName: input.modelName ?? null,
+  });
+
+  if ("error" in saved) return { ok: false, error: saved.error };
+  return { ok: true, savedId: saved.id };
+}
+
+export async function saveEssayDraftAction(input: {
+  libraryTitle: string;
+  codingInstructions: string;
+  modelName?: string | null;
+  task: GeneratedEssayTask;
+}): Promise<{ ok: true; savedId: string } | { ok: false; error: string }> {
+  const auth = await requireTeacher();
+  if (auth.error || !auth.userId) {
+    return { ok: false, error: auth.error ?? "Unauthorized." };
+  }
+
+  const totalPoints = input.task.rubric.reduce(
+    (sum, r) => sum + (Number(r.points) || 0),
+    0
+  );
+
+  const saved = await saveGeneration({
+    teacherId: auth.userId,
+    kind: "essay",
+    title: input.libraryTitle.trim() || `Essay Prompt (${totalPoints} pts)`,
+    payload: {
+      codingInstructions: input.codingInstructions.trim(),
+      ...input.task,
+      totalPoints,
+    },
+    modelName: input.modelName ?? null,
+  });
+
+  if ("error" in saved) return { ok: false, error: saved.error };
+  return { ok: true, savedId: saved.id };
 }

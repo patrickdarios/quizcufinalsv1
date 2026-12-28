@@ -1,7 +1,5 @@
 "use client";
 
-import { GenerateCodingEssayDialog } from "./generate-coding-essay-dialog";
-import { GenerateMcqDialog } from "./generate-mcq-dialog";
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -27,66 +25,92 @@ import {
   deleteMaterialAction,
   registerAndExtractMaterialAction,
 } from "./actions";
-
-const MAX_FILE_BYTES = 15 * 1024 * 1024; // 15 MB
-const ALLOWED_EXTENSIONS = [".pdf", ".docx", ".pptx"];
+import { GenerateMcqDialog } from "./generate-mcq-dialog";
+import { GenerateCodingEssayDialog } from "./generate-coding-essay-dialog";
 
 export interface MaterialRow {
   id: string;
+  teacher_id: string;
   title: string;
+  original_name: string;
+  mime_type: string;
+  size_bytes: number;
   storage_path: string;
-  mime_type: string | null;
-  size_bytes: number | null;
   extracted_text: string | null;
   created_at: string;
 }
 
-function formatBytes(bytes: number | null): string {
-  if (!bytes || bytes <= 0) return "—";
+const MAX_BYTES = 15 * 1024 * 1024;
+const ALLOWED_EXTENSIONS = [".pdf", ".docx", ".pptx"];
+
+function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function isAllowedFile(fileName: string): boolean {
-  const lower = fileName.toLowerCase();
-  return ALLOWED_EXTENSIONS.some((ext) => lower.endsWith(ext));
-}
-
-function sanitizeFileName(name: string): string {
-  return name.replace(/[^a-zA-Z0-9._-]/g, "_");
-}
-
 export function MaterialsClient({
-  teacherId,
   initialMaterials,
+  teacherId,
 }: {
-  teacherId: string;
   initialMaterials: MaterialRow[];
+  teacherId: string;
 }) {
   const [title, setTitle] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
   const [viewTarget, setViewTarget] = useState<MaterialRow | null>(null);
-  const [generateTarget, setGenerateTarget] = useState<MaterialRow | null>(null);
-  const [codingEssayTarget, setCodingEssayTarget] = useState<MaterialRow | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [mcqMaterials, setMcqMaterials] = useState<MaterialRow[]>([]);
+  const [codingMaterials, setCodingMaterials] = useState<MaterialRow[]>([]);
+
+  const allSelected =
+    initialMaterials.length > 0 &&
+    selectedIds.length === initialMaterials.length;
+
+  function toggleSelectAll() {
+    if (allSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(initialMaterials.map((m) => m.id));
+    }
+  }
+
+  function toggleSelect(id: string) {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  function openSelectedMcq() {
+    const picked = initialMaterials.filter((m) => selectedIds.includes(m.id));
+    if (picked.length > 0) setMcqMaterials(picked);
+  }
+
+  function openSelectedCoding() {
+    const picked = initialMaterials.filter((m) => selectedIds.includes(m.id));
+    if (picked.length > 0) setCodingMaterials(picked);
+  }
 
   async function handleUpload(e: React.FormEvent) {
     e.preventDefault();
     if (!file) {
-      setError("Please select a PDF, DOCX, or PPTX file.");
+      setError("Please choose a PDF, DOCX, or PPTX file.");
       return;
     }
 
-    if (!isAllowedFile(file.name)) {
-      setError("Unsupported file type. Only PDF, DOCX, and PPTX are allowed.");
+    const lower = file.name.toLowerCase();
+    const hasAllowedExt = ALLOWED_EXTENSIONS.some((ext) => lower.endsWith(ext));
+    if (!hasAllowedExt) {
+      setError("Only PDF, DOCX, and PPTX files are allowed.");
       return;
     }
 
-    if (file.size <= 0 || file.size > MAX_FILE_BYTES) {
-      setError("File must be between 1 byte and 15 MB.");
+    if (file.size > MAX_BYTES) {
+      setError("File must be 15 MB or smaller.");
       return;
     }
 
@@ -96,59 +120,58 @@ export function MaterialsClient({
 
     try {
       const supabase = createClient();
-      const safeName = sanitizeFileName(file.name);
-      const storagePath = `${teacherId}/${Date.now()}-${safeName}`;
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+      const storagePath = `${teacherId}/${Date.now()}_${safeName}`;
 
       const { error: uploadError } = await supabase.storage
         .from("materials")
         .upload(storagePath, file, {
-          contentType: file.type || undefined,
+          contentType: file.type || "application/octet-stream",
           upsert: false,
         });
 
       if (uploadError) {
-        setError(`Upload failed: ${uploadError.message}`);
+        setError(uploadError.message);
         setBusy(false);
         return;
       }
 
       const res = await registerAndExtractMaterialAction({
         title: title.trim() || file.name,
-        storagePath,
         originalName: file.name,
-        mimeType: file.type,
+        mimeType: file.type || "application/octet-stream",
         sizeBytes: file.size,
+        storagePath,
       });
 
       if (res.error) {
         setError(res.error);
-      } else if (res.warning) {
-        setNotice(`Uploaded "${res.data?.title}". ${res.warning}`);
-      } else {
-        setNotice(`Uploaded and extracted text from "${res.data?.title}".`);
+        setBusy(false);
+        return;
       }
 
+      setNotice(`Uploaded and extracted text from "${title.trim() || file.name}".`);
       setTitle("");
       setFile(null);
-      const fileInput = document.getElementById(
-        "material-file"
+      const inputEl = document.getElementById(
+        "material-file-input"
       ) as HTMLInputElement | null;
-      if (fileInput) fileInput.value = "";
+      if (inputEl) inputEl.value = "";
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Unexpected error during upload."
+        err instanceof Error ? err.message : "Failed to upload material."
       );
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleDelete(material: MaterialRow) {
+  async function handleDelete(item: MaterialRow) {
     setBusy(true);
     setError(null);
     setNotice(null);
 
-    const res = await deleteMaterialAction(material.id);
+    const res = await deleteMaterialAction(item.id);
     setBusy(false);
 
     if (res.error) {
@@ -156,7 +179,8 @@ export function MaterialsClient({
       return;
     }
 
-    setNotice(`Deleted "${material.title}" from storage.`);
+    setSelectedIds((prev) => prev.filter((id) => id !== item.id));
+    setNotice(`Deleted "${item.title}".`);
   }
 
   return (
@@ -165,36 +189,36 @@ export function MaterialsClient({
         <h1 className="text-xl font-semibold text-foreground">Materials</h1>
         <p className="text-sm text-muted-foreground">
           Upload PDF, DOCX, or PPTX lesson files to extract text for AI exam
-          generation. Materials are shared across all of your classrooms.
+          generation. Select one or multiple files to generate together.
         </p>
       </div>
 
       <form
         onSubmit={handleUpload}
-        className="flex flex-col gap-4 rounded-md border border-border bg-card p-4"
+        className="flex flex-col gap-3 rounded-md border border-border bg-card p-4"
       >
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-2">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="material-title">Title (optional)</Label>
             <Input
               id="material-title"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Week 3: Network Security"
+              placeholder="e.g., Week 3 Database Normalization"
               disabled={busy}
             />
           </div>
+
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="material-file">
-              File (PDF, DOCX, or PPTX · max 15 MB)
+            <Label htmlFor="material-file-input">
+              File (PDF, DOCX, or PPTX — max 15 MB)
             </Label>
             <Input
-              id="material-file"
+              id="material-file-input"
               type="file"
-              accept=".pdf,.docx,.pptx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation"
-              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              accept=".pdf,.docx,.pptx"
               disabled={busy}
-              required
+              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
             />
           </div>
         </div>
@@ -212,76 +236,122 @@ export function MaterialsClient({
         </div>
       </form>
 
+      {selectedIds.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-card p-3">
+          <span className="text-xs font-medium text-foreground">
+            {selectedIds.length} file(s) selected
+          </span>
+          <Button type="button" size="sm" onClick={openSelectedMcq}>
+            Generate Multiple Choice ({selectedIds.length})
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={openSelectedCoding}
+          >
+            Coding &amp; Essay ({selectedIds.length})
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => setSelectedIds([])}
+          >
+            Clear selection
+          </Button>
+        </div>
+      )}
+
       {initialMaterials.length === 0 ? (
         <EmptyState
           title="No materials uploaded yet"
-          description="Upload a PDF, DOCX, or PPTX file above to extract its text."
+          description="Upload a PDF, DOCX, or PPTX file above to start generating questions."
         />
       ) : (
         <div className="rounded-md border border-border bg-card">
           <Table>
             <TableHeader>
               <TableRow>
+                <TableHead className="w-10">
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    onChange={toggleSelectAll}
+                    aria-label="Select all materials"
+                  />
+                </TableHead>
                 <TableHead>Title</TableHead>
                 <TableHead>Size</TableHead>
-                <TableHead>Text status</TableHead>
+                <TableHead>Extracted</TableHead>
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {initialMaterials.map((row) => (
-                <TableRow key={row.id}>
-                  <TableCell className="font-medium text-foreground">
-                    {row.title}
-                  </TableCell>
-                  <TableCell className="font-mono text-xs">
-                    {formatBytes(row.size_bytes)}
-                  </TableCell>
-                  <TableCell className="text-xs">
-                    {row.extracted_text ? "Ready" : "No readable text"}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex justify-end gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => setViewTarget(row)}
-                      >
-                        View text
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={busy || !row.extracted_text}
-                        onClick={() => setGenerateTarget(row)}
-                      >
-                        Generate MCQs
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={busy || !row.extracted_text}
-                        onClick={() => setCodingEssayTarget(row)}
-                      >
-                        Coding &amp; Essay
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => handleDelete(row)}
-                      >
-                        Delete
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
+              {initialMaterials.map((item) => {
+                const chars = item.extracted_text?.length ?? 0;
+                return (
+                  <TableRow key={item.id}>
+                    <TableCell>
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.includes(item.id)}
+                        onChange={() => toggleSelect(item.id)}
+                        aria-label={`Select ${item.title}`}
+                      />
+                    </TableCell>
+                    <TableCell className="font-medium text-foreground">
+                      {item.title}
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {formatBytes(item.size_bytes)}
+                    </TableCell>
+                    <TableCell className="font-mono text-xs text-muted-foreground">
+                      {chars.toLocaleString()} chars
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <div className="flex justify-end gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => setViewTarget(item)}
+                        >
+                          View text
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy || chars === 0}
+                          onClick={() => setMcqMaterials([item])}
+                        >
+                          Generate Multiple Choice
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy || chars === 0}
+                          onClick={() => setCodingMaterials([item])}
+                        >
+                          Coding &amp; Essay
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => handleDelete(item)}
+                        >
+                          Delete
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
         </div>
@@ -293,29 +363,29 @@ export function MaterialsClient({
           if (!open) setViewTarget(null);
         }}
       >
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="max-h-[90vh] w-[95vw] overflow-y-auto sm:max-w-4xl">
           <DialogHeader>
-            <DialogTitle>{viewTarget?.title}</DialogTitle>
+            <DialogTitle>{viewTarget?.title ?? "Extracted text"}</DialogTitle>
             <DialogDescription>
-              {viewTarget?.extracted_text
-                ? `${viewTarget.extracted_text.length.toLocaleString()} characters extracted.`
-                : "No readable text was found in this file (it may be scanned or image-only)."}
+              {viewTarget?.original_name ?? ""} ·{" "}
+              {(viewTarget?.extracted_text?.length ?? 0).toLocaleString()}{" "}
+              characters
             </DialogDescription>
           </DialogHeader>
-          <div className="max-h-96 overflow-y-auto whitespace-pre-wrap rounded-md border border-border bg-background p-3 font-mono text-xs text-foreground">
-            {viewTarget?.extracted_text ||
-              "No readable text available to display."}
-          </div>
+          <pre className="whitespace-pre-wrap rounded-md border border-border bg-background p-4 font-mono text-xs text-foreground">
+            {viewTarget?.extracted_text?.trim() || "No readable text found."}
+          </pre>
         </DialogContent>
       </Dialog>
 
       <GenerateMcqDialog
-        material={generateTarget}
-        onClose={() => setGenerateTarget(null)}
+        materials={mcqMaterials}
+        onClose={() => setMcqMaterials([])}
       />
+
       <GenerateCodingEssayDialog
-        material={codingEssayTarget}
-        onClose={() => setCodingEssayTarget(null)}
+        materials={codingMaterials}
+        onClose={() => setCodingMaterials([])}
       />
     </div>
   );
