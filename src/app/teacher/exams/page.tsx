@@ -1,54 +1,89 @@
-import { Button } from "@/components/ui/button";
+import { Suspense } from "react";
+import { connection } from "next/server";
+import { createClient } from "@/lib/supabase/server";
+import { LoadingState } from "@/components/shared/states";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+  ExamsClient,
+  type ClassroomPickRow,
+  type LibraryPickRow,
+} from "./exams-client";
+import type { ExamPostingRow, ExamRow } from "./actions";
 
-const SAMPLE_EXAMS = [
-  { title: "Midterm Quiz 1", type: "MCQ", classCode: "IT401-A", status: "Draft" },
-  { title: "Lab 2: Arrays", type: "Coding", classCode: "IT401-A", status: "Draft" },
-  { title: "Lab 2 Reflection", type: "Essay", classCode: "IT401-A", status: "Draft" },
-];
+async function TeacherExamsLoader() {
+  await connection();
+  const supabase = await createClient();
+  const { data: userData } = await supabase.auth.getUser();
+  const teacherId = userData.user?.id ?? "";
+
+  const [{ data: exams }, { data: library }, { data: classrooms }] =
+    await Promise.all([
+      supabase
+        .from("exams")
+        .select("*")
+        .eq("teacher_id", teacherId)
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("generations")
+        .select("id, kind, title")
+        .eq("teacher_id", teacherId)
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("classrooms")
+        .select("id, name, section")
+        .eq("teacher_id", teacherId)
+        .is("archived_at", null)
+        .order("name", { ascending: true }),
+    ]);
+
+  const examList = (exams ?? []) as ExamRow[];
+  const examIds = examList.map((e) => e.id);
+
+  let postings: ExamPostingRow[] = [];
+  let lockedExamIds: string[] = [];
+
+  if (examIds.length > 0) {
+    const { data: postingRows } = await supabase
+      .from("exam_postings")
+      .select("id, exam_id, classroom_id, duration_minutes, opens_at, closes_at")
+      .in("exam_id", examIds);
+
+    postings = (postingRows ?? []) as ExamPostingRow[];
+
+    if (postings.length > 0) {
+      const postingIds = postings.map((p) => p.id);
+      const { data: attemptRows } = await supabase
+        .from("attempts")
+        .select("posting_id")
+        .in("posting_id", postingIds);
+
+      const lockedPostingIds = new Set(
+        (attemptRows ?? []).map((a) => a.posting_id)
+      );
+      lockedExamIds = Array.from(
+        new Set(
+          postings
+            .filter((p) => lockedPostingIds.has(p.id))
+            .map((p) => p.exam_id)
+        )
+      );
+    }
+  }
+
+  return (
+    <ExamsClient
+      exams={examList}
+      postings={postings}
+      lockedExamIds={lockedExamIds}
+      libraryItems={(library ?? []) as LibraryPickRow[]}
+      classrooms={(classrooms ?? []) as ClassroomPickRow[]}
+    />
+  );
+}
 
 export default function TeacherExamsPage() {
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold text-foreground">Exams</h1>
-          <p className="text-sm text-muted-foreground">
-            Sample data. Exam posting and timers are wired in M5.
-          </p>
-        </div>
-        <Button disabled>Create exam</Button>
-      </div>
-
-      <div className="rounded-md border border-border bg-card">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Title</TableHead>
-              <TableHead>Type</TableHead>
-              <TableHead>Class</TableHead>
-              <TableHead>Status</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {SAMPLE_EXAMS.map((item) => (
-              <TableRow key={item.title}>
-                <TableCell>{item.title}</TableCell>
-                <TableCell>{item.type}</TableCell>
-                <TableCell className="font-mono text-xs">{item.classCode}</TableCell>
-                <TableCell>{item.status}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-    </div>
+    <Suspense fallback={<LoadingState message="Loading exams..." />}>
+      <TeacherExamsLoader />
+    </Suspense>
   );
 }
