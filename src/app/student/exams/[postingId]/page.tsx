@@ -33,7 +33,7 @@ async function AttemptPageLoader({ postingId }: { postingId: string }) {
   const { data: posting } = await supabase
     .from("exam_postings")
     .select(
-      "exam:exams(id, type, title, instructions, content, allowed_languages, max_points, block_paste)"
+      "exam:exams(id, type, title, instructions, content, allowed_languages, max_points, block_paste, max_tests, test_cooldown_seconds)"
     )
     .eq("id", postingId)
     .maybeSingle();

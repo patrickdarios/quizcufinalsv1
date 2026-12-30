@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { CodeEditor } from "@/components/shared/code-editor";
+import { testCodeAction } from "../test-code-action";
 import {
   saveAttemptDraftAction,
   submitAttemptAction,
@@ -28,6 +29,8 @@ export interface StudentExamData {
   allowed_languages: string[];
   max_points: number;
   block_paste: boolean;
+  max_tests?: number;
+  test_cooldown_seconds?: number;
 }
 
 function formatRemaining(ms: number): string {
@@ -66,6 +69,36 @@ export function AttemptRunnerClient({
   const [remainingMs, setRemainingMs] = useState<number>(() =>
     Math.max(0, new Date(initialAttempt.deadline_at).getTime() - Date.now())
   );
+
+  const maxTests = exam.max_tests ?? 10;
+  const cooldownSeconds = exam.test_cooldown_seconds ?? 30;
+  const [testCount, setTestCount] = useState<number>(initialAttempt.test_count ?? 0);
+  const [lastTestAt, setLastTestAt] = useState<string | null>(
+    initialAttempt.last_test_at ?? null
+  );
+  const [cooldownLeft, setCooldownLeft] = useState<number>(() => {
+    if (!initialAttempt.last_test_at || cooldownSeconds <= 0) return 0;
+    const elapsed = Math.floor(
+      (Date.now() - new Date(initialAttempt.last_test_at).getTime()) / 1000
+    );
+    return Math.max(0, cooldownSeconds - elapsed);
+  });
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{
+    hasError: boolean;
+    message: string;
+    skipped?: boolean;
+  } | null>(null);
+
+  // Live cooldown countdown for Test button
+  useEffect(() => {
+    if (cooldownLeft <= 0) return;
+    const t = setInterval(() => {
+      setCooldownLeft((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(t);
+  }, [cooldownLeft]);
+
 
   const dirtyRef = useRef(false);
   const autoSubmittedRef = useRef(false);
@@ -244,6 +277,43 @@ export function AttemptRunnerClient({
     if (exam.block_paste) {
       e.preventDefault();
       setError("Paste is disabled for this exam.");
+    }
+  }
+
+    async function handleTestCode() {
+    if (testing || attempt.status !== "in_progress") return;
+    setTesting(true);
+    setError(null);
+    setTestResult(null);
+
+    const res = await testCodeAction({
+      attemptId: attempt.id,
+      language: selectedLanguage,
+      code: typeof draft.code === "string" ? draft.code : "",
+    });
+
+    setTesting(false);
+
+    if (!res.ok) {
+      if (res.retryAfterSeconds !== undefined) {
+        setCooldownLeft(res.retryAfterSeconds);
+      }
+      if (res.testCount !== undefined) {
+        setTestCount(res.testCount);
+      }
+      setError(res.error);
+      return;
+    }
+
+    setTestResult({
+      hasError: res.hasError,
+      message: res.message,
+      skipped: res.skipped,
+    });
+    if (!res.skipped) {
+      setTestCount(res.testCount);
+      setLastTestAt(res.lastTestAt);
+      setCooldownLeft(res.cooldownSeconds);
     }
   }
 
@@ -517,6 +587,51 @@ export function AttemptRunnerClient({
                 setError("Paste is disabled for this exam.")
               }
             />
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleTestCode()}
+                  disabled={
+                    testing || cooldownLeft > 0 || testCount >= maxTests
+                  }
+                >
+                  {testing
+                    ? "Checking..."
+                    : cooldownLeft > 0
+                      ? `Test (${cooldownLeft}s)`
+                      : "Test"}
+                </Button>
+                <span className="text-[11px] text-muted-foreground">
+                  AI check, not a real compiler.
+                </span>
+              </div>
+              <span className="font-mono text-xs text-muted-foreground">
+                {testCount} / {maxTests} checks used
+              </span>
+            </div>
+
+            {testResult && (
+              <div
+                className={`rounded-md border p-3 text-xs ${
+                  testResult.hasError
+                    ? "border-amber-500/40 bg-amber-500/10 text-foreground"
+                    : "border-primary/40 bg-primary/10 text-foreground"
+                }`}
+              >
+                <p className="mb-1 font-semibold">
+                  {testResult.skipped
+                    ? "Nothing checked"
+                    : testResult.hasError
+                      ? "Error found (AI check, not a real compiler)"
+                      : "Check result (AI check, not a real compiler)"}
+                </p>
+                <p>{testResult.message}</p>
+              </div>
+            )}
           </div>
         </div>
       )}
