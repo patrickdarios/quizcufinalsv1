@@ -30,10 +30,10 @@ async function AttemptPageLoader({ postingId }: { postingId: string }) {
   }
 
   const supabase = await createClient();
-  const { data: posting } = await supabase
+    const { data: posting } = await supabase
     .from("exam_postings")
     .select(
-      "exam:exams(id, type, title, instructions, content, allowed_languages, max_points, block_paste, max_tests, test_cooldown_seconds)"
+      "exam:exams(id, type, title, instructions, content, allowed_languages, max_points, block_paste, max_tests, test_cooldown_seconds, linked_exam_id)"
     )
     .eq("id", postingId)
     .maybeSingle();
@@ -50,7 +50,45 @@ async function AttemptPageLoader({ postingId }: { postingId: string }) {
     );
   }
 
-  return <AttemptRunnerClient exam={exam} initialAttempt={res.attempt} />;
+  let linkedCode: string | null = null;
+  let linkedLanguage: string | null = null;
+
+  if (exam.type === "essay" && exam.linked_exam_id) {
+    const { data: userData } = await supabase.auth.getUser();
+    const studentId = userData.user?.id ?? "";
+    if (studentId) {
+      const { data: linkedPostings } = await supabase
+        .from("exam_postings")
+        .select("id")
+        .eq("exam_id", exam.linked_exam_id);
+
+      const linkedIds = (linkedPostings ?? []).map((p) => p.id);
+      if (linkedIds.length > 0) {
+        const { data: codingAttempt } = await supabase
+          .from("attempts")
+          .select("draft, selected_language")
+          .eq("student_id", studentId)
+          .in("posting_id", linkedIds)
+          .in("status", ["submitted", "auto_submitted", "blank"])
+          .order("submitted_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        const draftObj = codingAttempt?.draft as { code?: unknown } | null;
+        linkedCode = typeof draftObj?.code === "string" ? draftObj.code : "";
+        linkedLanguage = codingAttempt?.selected_language ?? null;
+      }
+    }
+  }
+
+  return (
+    <AttemptRunnerClient
+      exam={exam}
+      initialAttempt={res.attempt}
+      linkedCode={linkedCode}
+      linkedLanguage={linkedLanguage}
+    />
+  );
 }
 
 export default async function StudentAttemptPage({

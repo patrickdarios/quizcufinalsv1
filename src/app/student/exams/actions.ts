@@ -216,7 +216,7 @@ export async function startOrResumeAttemptAction(
   // 2. Verify posting exists and is currently open
   const { data: posting, error: postErr } = await auth.supabase
     .from("exam_postings")
-    .select("id, classroom_id, duration_minutes, opens_at, closes_at")
+    .select("id, exam_id, classroom_id, duration_minutes, opens_at, closes_at")
     .eq("id", postingId)
     .maybeSingle();
 
@@ -245,6 +245,45 @@ export async function startOrResumeAttemptAction(
   if (!enrollment) {
     return { ok: false, error: "You are not enrolled in this classroom." };
   }
+
+  // 3b. If this is an essay exam linked to a coding exam, require that coding attempt to be submitted first
+  const { data: examMeta } = await auth.supabase
+    .from("exams")
+    .select("type, linked_exam_id")
+    .eq("id", posting.exam_id)
+    .maybeSingle();
+
+  if (examMeta?.type === "essay" && examMeta.linked_exam_id) {
+    const { data: linkedPostings } = await auth.supabase
+      .from("exam_postings")
+      .select("id")
+      .eq("exam_id", examMeta.linked_exam_id);
+
+    const linkedPostingIds = (linkedPostings ?? []).map((p) => p.id);
+    if (linkedPostingIds.length === 0) {
+      return {
+        ok: false,
+        error: "This essay is locked until the linked coding exam is posted and submitted.",
+      };
+    }
+
+    const { data: codingAttempt } = await auth.supabase
+      .from("attempts")
+      .select("id, status")
+      .eq("student_id", auth.userId)
+      .in("posting_id", linkedPostingIds)
+      .in("status", ["submitted", "auto_submitted", "blank"])
+      .limit(1)
+      .maybeSingle();
+
+    if (!codingAttempt) {
+      return {
+        ok: false,
+        error: "Locked: please submit the linked coding exam first to unlock this essay.",
+      };
+    }
+  }
+
 
   // 4. Create attempt with server deadline = min(now + duration, closes_at)
   const durationEndMs = nowMs + posting.duration_minutes * 60_000;

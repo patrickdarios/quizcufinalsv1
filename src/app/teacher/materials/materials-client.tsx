@@ -21,6 +21,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { EmptyState } from "@/components/shared/states";
+import { useToast } from "@/components/shared/toast-provider";
+import { Pagination } from "@/components/shared/pagination";
 import {
   deleteMaterialAction,
   registerAndExtractMaterialAction,
@@ -42,6 +44,7 @@ export interface MaterialRow {
 
 const MAX_BYTES = 15 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = [".pdf", ".docx", ".pptx"];
+const PAGE_SIZE = 8;
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -56,16 +59,22 @@ export function MaterialsClient({
   initialMaterials: MaterialRow[];
   teacherId: string;
 }) {
+  const toast = useToast();
   const [title, setTitle] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
+  const [page, setPage] = useState(1);
   const [viewTarget, setViewTarget] = useState<MaterialRow | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [mcqMaterials, setMcqMaterials] = useState<MaterialRow[]>([]);
   const [codingMaterials, setCodingMaterials] = useState<MaterialRow[]>([]);
+
+  const paginatedMaterials = initialMaterials.slice(
+    (page - 1) * PAGE_SIZE,
+    page * PAGE_SIZE
+  );
 
   const allSelected =
     initialMaterials.length > 0 &&
@@ -98,25 +107,30 @@ export function MaterialsClient({
   async function handleUpload(e: React.FormEvent) {
     e.preventDefault();
     if (!file) {
-      setError("Please choose a PDF, DOCX, or PPTX file.");
+      const msg = "Please choose a PDF, DOCX, or PPTX file.";
+      setError(msg);
+      toast.error("No file selected", msg);
       return;
     }
 
     const lower = file.name.toLowerCase();
     const hasAllowedExt = ALLOWED_EXTENSIONS.some((ext) => lower.endsWith(ext));
     if (!hasAllowedExt) {
-      setError("Only PDF, DOCX, and PPTX files are allowed.");
+      const msg = "Only PDF, DOCX, and PPTX files are allowed.";
+      setError(msg);
+      toast.error("Invalid file type", msg);
       return;
     }
 
     if (file.size > MAX_BYTES) {
-      setError("File must be 15 MB or smaller.");
+      const msg = "File must be 15 MB or smaller.";
+      setError(msg);
+      toast.error("File too large", msg);
       return;
     }
 
     setBusy(true);
     setError(null);
-    setNotice(null);
 
     try {
       const supabase = createClient();
@@ -132,12 +146,14 @@ export function MaterialsClient({
 
       if (uploadError) {
         setError(uploadError.message);
+        toast.error("Upload failed", uploadError.message);
         setBusy(false);
         return;
       }
 
+      const uploadedName = title.trim() || file.name;
       const res = await registerAndExtractMaterialAction({
-        title: title.trim() || file.name,
+        title: uploadedName,
         originalName: file.name,
         mimeType: file.type || "application/octet-stream",
         sizeBytes: file.size,
@@ -146,11 +162,16 @@ export function MaterialsClient({
 
       if (res.error) {
         setError(res.error);
+        toast.error("Extraction failed", res.error);
         setBusy(false);
         return;
       }
 
-      setNotice(`Uploaded and extracted text from "${title.trim() || file.name}".`);
+      toast.success(
+        "Material uploaded!",
+        `Extracted text from "${uploadedName}".`
+      );
+      setPage(1);
       setTitle("");
       setFile(null);
       const inputEl = document.getElementById(
@@ -158,9 +179,10 @@ export function MaterialsClient({
       ) as HTMLInputElement | null;
       if (inputEl) inputEl.value = "";
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to upload material."
-      );
+      const msg =
+        err instanceof Error ? err.message : "Failed to upload material.";
+      setError(msg);
+      toast.error("Upload failed", msg);
     } finally {
       setBusy(false);
     }
@@ -169,18 +191,18 @@ export function MaterialsClient({
   async function handleDelete(item: MaterialRow) {
     setBusy(true);
     setError(null);
-    setNotice(null);
 
     const res = await deleteMaterialAction(item.id);
     setBusy(false);
 
     if (res.error) {
       setError(res.error);
+      toast.error("Delete failed", res.error);
       return;
     }
 
     setSelectedIds((prev) => prev.filter((id) => id !== item.id));
-    setNotice(`Deleted "${item.title}".`);
+    toast.success("Material deleted", `Removed "${item.title}".`);
   }
 
   return (
@@ -227,7 +249,6 @@ export function MaterialsClient({
           <Button type="submit" size="sm" disabled={busy || !file}>
             {busy ? "Uploading & extracting..." : "Upload material"}
           </Button>
-          {notice && <p className="text-xs text-foreground">{notice}</p>}
           {error && (
             <p role="alert" className="text-xs text-destructive">
               {error}
@@ -288,7 +309,7 @@ export function MaterialsClient({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {initialMaterials.map((item) => {
+              {paginatedMaterials.map((item) => {
                 const chars = item.extracted_text?.length ?? 0;
                 return (
                   <TableRow key={item.id}>
@@ -354,6 +375,14 @@ export function MaterialsClient({
               })}
             </TableBody>
           </Table>
+          <div className="px-4 pb-3">
+            <Pagination
+              currentPage={page}
+              totalItems={initialMaterials.length}
+              pageSize={PAGE_SIZE}
+              onPageChange={setPage}
+            />
+          </div>
         </div>
       )}
 

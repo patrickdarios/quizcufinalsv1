@@ -23,6 +23,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { EmptyState } from "@/components/shared/states";
+import { useToast } from "@/components/shared/toast-provider";
+import { Pagination } from "@/components/shared/pagination";
 import {
   createClassroomAction,
   renameClassroomAction,
@@ -38,12 +40,16 @@ export interface ClassroomRow {
   student_count: number;
 }
 
+const PAGE_SIZE = 8;
+
 export function ClassesClient({
   initialClassrooms,
 }: {
   initialClassrooms: ClassroomRow[];
 }) {
+  const toast = useToast();
   const [showArchived, setShowArchived] = useState(false);
+  const [page, setPage] = useState(1);
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
   const [section, setSection] = useState("");
@@ -58,6 +64,11 @@ export function ClassesClient({
     showArchived ? Boolean(c.archived_at) : !c.archived_at
   );
 
+  const paginatedVisible = visible.slice(
+    (page - 1) * PAGE_SIZE,
+    page * PAGE_SIZE
+  );
+
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -66,10 +77,16 @@ export function ClassesClient({
     setBusy(false);
     if (res.error) {
       setError(res.error);
+      toast.error("Could not create class", res.error);
       return;
     }
+    toast.success(
+      "Class created!",
+      `"${name.trim()}" is ready with its join code.`
+    );
     setName("");
     setSection("");
+    setPage(1);
     setCreateOpen(false);
   }
 
@@ -86,22 +103,33 @@ export function ClassesClient({
     setBusy(false);
     if (res.error) {
       setError(res.error);
+      toast.error("Rename failed", res.error);
       return;
     }
+    toast.success("Class updated!", `Renamed to "${renameName.trim()}".`);
     setRenameTarget(null);
   }
 
   async function handleToggleArchive(row: ClassroomRow) {
     setBusy(true);
     setError(null);
+    const archiving = !row.archived_at;
     const res = await setClassroomArchivedAction({
       classroomId: row.id,
-      archived: !row.archived_at,
+      archived: archiving,
     });
     setBusy(false);
     if (res.error) {
       setError(res.error);
+      toast.error("Action failed", res.error);
+      return;
     }
+    toast.success(
+      archiving ? "Class archived" : "Class restored!",
+      archiving
+        ? `"${row.name}" moved to archived classes.`
+        : `"${row.name}" is active again.`
+    );
   }
 
   return (
@@ -119,7 +147,10 @@ export function ClassesClient({
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => setShowArchived((prev) => !prev)}
+            onClick={() => {
+              setShowArchived((prev) => !prev);
+              setPage(1);
+            }}
           >
             {showArchived ? "Show active" : "Show archived"}
           </Button>
@@ -197,7 +228,7 @@ export function ClassesClient({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {visible.map((row) => (
+              {paginatedVisible.map((row) => (
                 <TableRow key={row.id}>
                   <TableCell className="font-mono text-xs">
                     {row.section ?? "—"}
@@ -243,6 +274,14 @@ export function ClassesClient({
               ))}
             </TableBody>
           </Table>
+          <div className="px-4 pb-3">
+            <Pagination
+              currentPage={page}
+              totalItems={visible.length}
+              pageSize={PAGE_SIZE}
+              onPageChange={setPage}
+            />
+          </div>
         </div>
       )}
 

@@ -20,6 +20,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { EmptyState } from "@/components/shared/states";
+import { useToast } from "@/components/shared/toast-provider";
+import { Pagination } from "@/components/shared/pagination";
 import {
   deleteGenerationAction,
   duplicateGenerationAction,
@@ -35,6 +37,7 @@ const KIND_LABELS: Record<GenerationKind, string> = {
 };
 
 const CHOICE_LETTERS = ["A", "B", "C", "D"];
+const PAGE_SIZE = 8;
 
 interface McqQuestion {
   question: string;
@@ -58,11 +61,12 @@ export function LibraryClient({
 }: {
   initialItems: GenerationRow[];
 }) {
+  const toast = useToast();
   const [search, setSearch] = useState("");
   const [kindFilter, setKindFilter] = useState<"all" | GenerationKind>("all");
+  const [page, setPage] = useState(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
   const [editTarget, setEditTarget] = useState<GenerationRow | null>(null);
   const [editTitle, setEditTitle] = useState("");
@@ -87,9 +91,13 @@ export function LibraryClient({
     });
   }, [initialItems, search, kindFilter]);
 
+  const paginatedItems = filtered.slice(
+    (page - 1) * PAGE_SIZE,
+    page * PAGE_SIZE
+  );
+
   function openEdit(item: GenerationRow) {
     setError(null);
-    setNotice(null);
     setEditTarget(item);
     setEditTitle(item.title);
     const p = item.payload ?? {};
@@ -131,10 +139,7 @@ export function LibraryClient({
     }
   }
 
-  function updateMcqField(
-    index: number,
-    patch: Partial<McqQuestion>
-  ) {
+  function updateMcqField(index: number, patch: Partial<McqQuestion>) {
     setEditMcqs((prev) =>
       prev.map((q, i) => (i === index ? { ...q, ...patch } : q))
     );
@@ -151,10 +156,7 @@ export function LibraryClient({
     );
   }
 
-  function updateRubricField(
-    index: number,
-    patch: Partial<RubricCriterion>
-  ) {
+  function updateRubricField(index: number, patch: Partial<RubricCriterion>) {
     setEditRubric((prev) =>
       prev.map((r, i) => (i === index ? { ...r, ...patch } : r))
     );
@@ -166,7 +168,6 @@ export function LibraryClient({
 
     setBusy(true);
     setError(null);
-    setNotice(null);
 
     let nextPayload: Record<string, unknown> = { ...editTarget.payload };
 
@@ -218,43 +219,48 @@ export function LibraryClient({
     setBusy(false);
     if (!res.ok) {
       setError(res.error);
+      toast.error("Update failed", res.error);
       return;
     }
 
-    setNotice(`Saved changes to "${editTitle.trim()}".`);
+    toast.success("Changes saved!", `Updated "${editTitle.trim()}".`);
     setEditTarget(null);
   }
 
   async function handleDuplicate(item: GenerationRow) {
     setBusy(true);
     setError(null);
-    setNotice(null);
 
     const res = await duplicateGenerationAction(item.id);
     setBusy(false);
 
     if (!res.ok) {
       setError(res.error);
+      toast.error("Duplicate failed", res.error);
       return;
     }
 
-    setNotice(`Duplicated "${item.title}" with no AI call.`);
+    toast.success(
+      "Duplicated!",
+      `Created a copy of "${item.title}" with no AI call.`
+    );
+    setPage(1);
   }
 
   async function handleDelete(item: GenerationRow) {
     setBusy(true);
     setError(null);
-    setNotice(null);
 
     const res = await deleteGenerationAction(item.id);
     setBusy(false);
 
     if (!res.ok) {
       setError(res.error);
+      toast.error("Delete failed", res.error);
       return;
     }
 
-    setNotice(`Deleted "${item.title}".`);
+    toast.success("Deleted from Library", `Removed "${item.title}".`);
   }
 
   return (
@@ -270,15 +276,19 @@ export function LibraryClient({
       <div className="flex flex-wrap items-center gap-3">
         <Input
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPage(1);
+          }}
           placeholder="Search title, type, or model..."
           className="max-w-xs"
         />
         <select
           value={kindFilter}
-          onChange={(e) =>
-            setKindFilter(e.target.value as "all" | GenerationKind)
-          }
+          onChange={(e) => {
+            setKindFilter(e.target.value as "all" | GenerationKind);
+            setPage(1);
+          }}
           className="flex h-9 rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground"
         >
           <option value="all">All types</option>
@@ -286,7 +296,6 @@ export function LibraryClient({
           <option value="coding">Coding</option>
           <option value="essay">Essay</option>
         </select>
-        {notice && <p className="text-xs text-foreground">{notice}</p>}
         {error && (
           <p role="alert" className="text-xs text-destructive">
             {error}
@@ -312,7 +321,7 @@ export function LibraryClient({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filtered.map((item) => (
+              {paginatedItems.map((item) => (
                 <TableRow key={item.id}>
                   <TableCell className="font-medium text-foreground">
                     {item.title}
@@ -361,6 +370,14 @@ export function LibraryClient({
               ))}
             </TableBody>
           </Table>
+          <div className="px-4 pb-3">
+            <Pagination
+              currentPage={page}
+              totalItems={filtered.length}
+              pageSize={PAGE_SIZE}
+              onPageChange={setPage}
+            />
+          </div>
         </div>
       )}
 

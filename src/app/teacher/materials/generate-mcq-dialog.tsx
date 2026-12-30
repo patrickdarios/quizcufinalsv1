@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useToast } from "@/components/shared/toast-provider";
 import {
   fillRemainingMcqAction,
   generateMcqAction,
@@ -40,6 +41,7 @@ export function GenerateMcqDialog({
   materials: MaterialRow[];
   onClose: () => void;
 }) {
+  const toast = useToast();
   const [count, setCount] = useState(5);
   const [difficulty, setDifficulty] = useState<"easy" | "medium" | "hard">(
     "medium"
@@ -50,7 +52,6 @@ export function GenerateMcqDialog({
   const [saving, setSaving] = useState(false);
   const [filling, setFilling] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [savedTitle, setSavedTitle] = useState("");
   const [questions, setQuestions] = useState<VerifiedMcq[] | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -84,7 +85,6 @@ export function GenerateMcqDialog({
 
   function resetDraft() {
     setError(null);
-    setSaveNotice(null);
     setSavedTitle("");
     setQuestions(null);
     setWarnings([]);
@@ -121,6 +121,7 @@ export function GenerateMcqDialog({
 
     if (!res.ok) {
       setError(res.error);
+      toast.error("Generation failed", res.error);
       return;
     }
 
@@ -192,6 +193,7 @@ export function GenerateMcqDialog({
 
     if (!res.ok) {
       setError(res.error);
+      toast.error("Could not create remaining questions", res.error);
       setPartialPrompt(null);
       return;
     }
@@ -221,7 +223,6 @@ export function GenerateMcqDialog({
     setQuestions((prev) =>
       prev ? prev.map((q, i) => (i === index ? { ...q, ...patch } : q)) : prev
     );
-    setSaveNotice(null);
   }
 
   function updateChoice(qIndex: number, cIndex: number, value: string) {
@@ -235,14 +236,12 @@ export function GenerateMcqDialog({
           })
         : prev
     );
-    setSaveNotice(null);
   }
 
   async function handleSaveToLibrary() {
     if (!primaryMaterial || !questions) return;
     setSaving(true);
     setError(null);
-    setSaveNotice(null);
 
     const res = await saveMcqDraftAction({
       materialId: primaryMaterial.id,
@@ -258,12 +257,17 @@ export function GenerateMcqDialog({
 
     if (!res.ok) {
       setError(res.error);
+      toast.error("Save failed", res.error);
       return;
     }
 
-    setSaveNotice(
-      `Saved ${res.savedCount} question(s) to your Library (blank questions were skipped).`
+    toast.success(
+      "Saved to Library!",
+      `Saved ${res.savedCount} question(s) from "${savedTitle.trim() || sourceLabel}".`
     );
+    resetDraft();
+    setSectionIndex(0);
+    onClose();
   }
 
   return (
@@ -384,10 +388,7 @@ export function GenerateMcqDialog({
                   <Input
                     id="mc-saved-title"
                     value={savedTitle}
-                    onChange={(e) => {
-                      setSavedTitle(e.target.value);
-                      setSaveNotice(null);
-                    }}
+                    onChange={(e) => setSavedTitle(e.target.value)}
                     disabled={saving}
                   />
                 </div>
@@ -410,11 +411,6 @@ export function GenerateMcqDialog({
                     {saving ? "Saving..." : "Save to Library"}
                   </Button>
                 </div>
-                {saveNotice && (
-                  <p className="w-full text-xs font-medium text-foreground">
-                    {saveNotice}
-                  </p>
-                )}
               </div>
 
               <div className="rounded-md border border-border bg-card p-3">

@@ -31,6 +31,7 @@ export interface StudentExamData {
   block_paste: boolean;
   max_tests?: number;
   test_cooldown_seconds?: number;
+  linked_exam_id?: string | null;
 }
 
 function formatRemaining(ms: number): string {
@@ -45,9 +46,13 @@ function formatRemaining(ms: number): string {
 export function AttemptRunnerClient({
   exam,
   initialAttempt,
+  linkedCode = null,
+  linkedLanguage = null,
 }: {
   exam: StudentExamData;
   initialAttempt: AttemptRow;
+  linkedCode?: string | null;
+  linkedLanguage?: string | null;
 }) {
   const storageKey = `quizcu_draft_${initialAttempt.id}`;
   const [attempt, setAttempt] = useState<AttemptRow>(initialAttempt);
@@ -73,9 +78,6 @@ export function AttemptRunnerClient({
   const maxTests = exam.max_tests ?? 10;
   const cooldownSeconds = exam.test_cooldown_seconds ?? 30;
   const [testCount, setTestCount] = useState<number>(initialAttempt.test_count ?? 0);
-  const [lastTestAt, setLastTestAt] = useState<string | null>(
-    initialAttempt.last_test_at ?? null
-  );
   const [cooldownLeft, setCooldownLeft] = useState<number>(() => {
     if (!initialAttempt.last_test_at || cooldownSeconds <= 0) return 0;
     const elapsed = Math.floor(
@@ -312,7 +314,6 @@ export function AttemptRunnerClient({
     });
     if (!res.skipped) {
       setTestCount(res.testCount);
-      setLastTestAt(res.lastTestAt);
       setCooldownLeft(res.cooldownSeconds);
     }
   }
@@ -638,20 +639,68 @@ export function AttemptRunnerClient({
 
 
       {/* Essay Body */}
-      {exam.type === "essay" && (
-        <div className="flex flex-col gap-2 rounded-md border border-border bg-card p-4">
-          <Label htmlFor="essay-editor">Your answer</Label>
-          <textarea
-            id="essay-editor"
-            rows={12}
-            value={typeof draft.essay === "string" ? draft.essay : ""}
-            onChange={(e) => updateDraft({ ...draft, essay: e.target.value })}
-            onPaste={handlePaste}
-            placeholder="Type your response here..."
-            className="w-full rounded-md border border-input bg-background p-3 text-sm text-foreground"
-          />
-        </div>
-      )}
+      {exam.type === "essay" && (() => {
+        const essayText = typeof draft.essay === "string" ? draft.essay : "";
+        const wordCount = essayText.trim()
+          ? essayText.trim().split(/\s+/).length
+          : 0;
+        const hasLinkedCode = linkedCode !== null;
+
+        return (
+          <div
+            className={`grid gap-4 ${hasLinkedCode ? "lg:grid-cols-12" : ""}`}
+          >
+            {hasLinkedCode && (
+              <div className="flex flex-col gap-2 rounded-md border border-border bg-card p-4 lg:col-span-6">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-foreground">
+                    Your submitted code (read-only)
+                  </h2>
+                  {linkedLanguage && (
+                    <span className="rounded bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+                      {linkedLanguage}
+                    </span>
+                  )}
+                </div>
+                <pre className="max-h-[420px] overflow-auto rounded-md border border-input bg-background p-3 font-mono text-xs text-foreground">
+                  {linkedCode.trim().length > 0
+                    ? linkedCode
+                    : "// No code was submitted."}
+                </pre>
+              </div>
+            )}
+
+            <div
+              className={`flex flex-col gap-2 rounded-md border border-border bg-card p-4 ${
+                hasLinkedCode ? "lg:col-span-6" : ""
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="essay-editor">Your answer</Label>
+                <span className="font-mono text-xs text-muted-foreground">
+                  {wordCount} {wordCount === 1 ? "word" : "words"}
+                </span>
+              </div>
+              <textarea
+                id="essay-editor"
+                rows={16}
+                value={essayText}
+                onChange={(e) =>
+                  updateDraft({ ...draft, essay: e.target.value })
+                }
+                onPaste={handlePaste}
+                placeholder="Type your response here..."
+                className="w-full rounded-md border border-input bg-background p-3 text-sm text-foreground"
+              />
+              <p className="text-[11px] text-muted-foreground">
+                {exam.block_paste
+                  ? "Paste is disabled for this essay."
+                  : "Paste is allowed for this essay."}
+              </p>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

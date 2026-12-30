@@ -13,6 +13,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { EmptyState } from "@/components/shared/states";
+import { useToast } from "@/components/shared/toast-provider";
+import { Pagination } from "@/components/shared/pagination";
 import { joinClassByCodeAction } from "./actions";
 
 export interface StudentClassRow {
@@ -23,37 +25,49 @@ export interface StudentClassRow {
   added_by: string;
 }
 
+const PAGE_SIZE = 8;
+
 export function StudentClassesClient({
   initialClasses,
 }: {
   initialClasses: StudentClassRow[];
 }) {
+  const toast = useToast();
   const [code, setCode] = useState("");
+  const [page, setPage] = useState(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+
+  const paginatedClasses = initialClasses.slice(
+    (page - 1) * PAGE_SIZE,
+    page * PAGE_SIZE
+  );
 
   async function handleJoin(e: React.FormEvent) {
     e.preventDefault();
     if (!code.trim()) return;
     setBusy(true);
     setError(null);
-    setNotice(null);
 
     const res = await joinClassByCodeAction(code);
     setBusy(false);
 
     if (res.error) {
       setError(res.error);
+      toast.error("Could not join class", res.error);
       return;
     }
 
     setCode("");
-    setNotice(
-      res.alreadyEnrolled
-        ? `You are already enrolled in ${res.className}.`
-        : `Joined ${res.className}.`
-    );
+    setPage(1);
+    if (res.alreadyEnrolled) {
+      toast.info(
+        "Already enrolled",
+        `You are already enrolled in ${res.className}.`
+      );
+    } else {
+      toast.success("Joined class!", `You are now enrolled in ${res.className}.`);
+    }
   }
 
   return (
@@ -85,9 +99,6 @@ export function StudentClassesClient({
         </Button>
       </form>
 
-      {notice && (
-        <p className="text-sm text-foreground">{notice}</p>
-      )}
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {error}
@@ -110,7 +121,7 @@ export function StudentClassesClient({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {initialClasses.map((row) => (
+              {paginatedClasses.map((row) => (
                 <TableRow key={row.enrollment_id}>
                   <TableCell className="font-mono text-xs">
                     {row.section ?? "—"}
@@ -127,6 +138,14 @@ export function StudentClassesClient({
               ))}
             </TableBody>
           </Table>
+          <div className="px-4 pb-3">
+            <Pagination
+              currentPage={page}
+              totalItems={initialClasses.length}
+              pageSize={PAGE_SIZE}
+              onPageChange={setPage}
+            />
+          </div>
         </div>
       )}
     </div>

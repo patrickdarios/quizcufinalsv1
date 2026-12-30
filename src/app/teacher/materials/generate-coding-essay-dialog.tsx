@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useToast } from "@/components/shared/toast-provider";
 import {
   generateCodingAction,
   generateEssayAction,
@@ -114,6 +115,7 @@ export function GenerateCodingEssayDialog({
   materials: MaterialRow[];
   onClose: () => void;
 }) {
+  const toast = useToast();
   const [language, setLanguage] = useState<(typeof LANGUAGES)[number]>("Java");
   const [difficulty, setDifficulty] = useState<"easy" | "medium" | "hard">(
     "medium"
@@ -126,7 +128,6 @@ export function GenerateCodingEssayDialog({
   const [busyCoding, setBusyCoding] = useState(false);
   const [savingCoding, setSavingCoding] = useState(false);
   const [codingError, setCodingError] = useState<string | null>(null);
-  const [codingNotice, setCodingNotice] = useState<string | null>(null);
   const [codingLibraryTitle, setCodingLibraryTitle] = useState("");
   const [codingTask, setCodingTask] = useState<GeneratedCodingTask | null>(
     null
@@ -139,7 +140,6 @@ export function GenerateCodingEssayDialog({
   const [busyEssay, setBusyEssay] = useState(false);
   const [savingEssay, setSavingEssay] = useState(false);
   const [essayError, setEssayError] = useState<string | null>(null);
-  const [essayNotice, setEssayNotice] = useState<string | null>(null);
   const [essayLibraryTitle, setEssayLibraryTitle] = useState("");
   const [essayInstructions, setEssayInstructions] = useState("");
   const [essayTask, setEssayTask] = useState<GeneratedEssayTask | null>(null);
@@ -165,7 +165,6 @@ export function GenerateCodingEssayDialog({
     setCodingTask(null);
     setCodingMeta(null);
     setCodingError(null);
-    setCodingNotice(null);
     setCodingLibraryTitle("");
   }
 
@@ -173,17 +172,20 @@ export function GenerateCodingEssayDialog({
     setEssayTask(null);
     setEssayMeta(null);
     setEssayError(null);
-    setEssayNotice(null);
     setEssayLibraryTitle("");
+  }
+
+  function closeAll() {
+    discardCoding();
+    discardEssay();
+    setEssayInstructions("");
+    setSectionIndex(0);
+    onClose();
   }
 
   function handleOpenChange(nextOpen: boolean) {
     if (!nextOpen) {
-      discardCoding();
-      discardEssay();
-      setEssayInstructions("");
-      setSectionIndex(0);
-      onClose();
+      closeAll();
     }
   }
 
@@ -208,6 +210,7 @@ export function GenerateCodingEssayDialog({
 
     if (!res.ok) {
       setCodingError(res.error);
+      toast.error("Coding generation failed", res.error);
       return;
     }
 
@@ -221,7 +224,6 @@ export function GenerateCodingEssayDialog({
     if (!primaryMaterial || !codingTask) return;
     setSavingCoding(true);
     setCodingError(null);
-    setCodingNotice(null);
 
     const res = await saveCodingDraftAction({
       materialId: primaryMaterial.id,
@@ -233,9 +235,14 @@ export function GenerateCodingEssayDialog({
     setSavingCoding(false);
     if (!res.ok) {
       setCodingError(res.error);
+      toast.error("Save failed", res.error);
       return;
     }
-    setCodingNotice("Coding task saved to your Library.");
+    toast.success(
+      "Saved to Library!",
+      `Coding task "${codingLibraryTitle.trim() || codingTask.title}" is now in your Library.`
+    );
+    closeAll();
   }
 
   async function handleGenerateEssay(e: React.FormEvent) {
@@ -252,6 +259,7 @@ export function GenerateCodingEssayDialog({
 
     if (!res.ok) {
       setEssayError(res.error);
+      toast.error("Essay generation failed", res.error);
       return;
     }
 
@@ -264,7 +272,6 @@ export function GenerateCodingEssayDialog({
     if (!essayTask) return;
     setSavingEssay(true);
     setEssayError(null);
-    setEssayNotice(null);
 
     const res = await saveEssayDraftAction({
       libraryTitle: essayLibraryTitle,
@@ -276,9 +283,14 @@ export function GenerateCodingEssayDialog({
     setSavingEssay(false);
     if (!res.ok) {
       setEssayError(res.error);
+      toast.error("Save failed", res.error);
       return;
     }
-    setEssayNotice("Essay prompt saved to your Library.");
+    toast.success(
+      "Saved to Library!",
+      `Essay prompt "${essayLibraryTitle.trim() || "Essay Prompt"}" is now in your Library.`
+    );
+    closeAll();
   }
 
   return (
@@ -406,10 +418,7 @@ export function GenerateCodingEssayDialog({
                   <Input
                     id="coding-lib-title"
                     value={codingLibraryTitle}
-                    onChange={(e) => {
-                      setCodingLibraryTitle(e.target.value);
-                      setCodingNotice(null);
-                    }}
+                    onChange={(e) => setCodingLibraryTitle(e.target.value)}
                     disabled={savingCoding}
                   />
                 </div>
@@ -432,11 +441,6 @@ export function GenerateCodingEssayDialog({
                     {savingCoding ? "Saving..." : "Save to Library"}
                   </Button>
                 </div>
-                {codingNotice && (
-                  <p className="w-full text-xs font-medium text-foreground">
-                    {codingNotice}
-                  </p>
-                )}
               </div>
 
               <div className="flex flex-col gap-1.5">
@@ -444,10 +448,9 @@ export function GenerateCodingEssayDialog({
                 <Input
                   id="coding-task-title"
                   value={codingTask.title}
-                  onChange={(e) => {
-                    setCodingTask({ ...codingTask, title: e.target.value });
-                    setCodingNotice(null);
-                  }}
+                  onChange={(e) =>
+                    setCodingTask({ ...codingTask, title: e.target.value })
+                  }
                   disabled={savingCoding}
                 />
               </div>
@@ -464,7 +467,6 @@ export function GenerateCodingEssayDialog({
                       instructions: e.target.value,
                     });
                     setEssayInstructions(e.target.value);
-                    setCodingNotice(null);
                   }}
                   disabled={savingCoding}
                   className="w-full rounded-md border border-input bg-background p-2 text-sm text-foreground"
@@ -478,13 +480,12 @@ export function GenerateCodingEssayDialog({
                     id="coding-sample-in"
                     rows={3}
                     value={codingTask.sampleInput ?? ""}
-                    onChange={(e) => {
+                    onChange={(e) =>
                       setCodingTask({
                         ...codingTask,
                         sampleInput: e.target.value,
-                      });
-                      setCodingNotice(null);
-                    }}
+                      })
+                    }
                     disabled={savingCoding}
                     className="w-full rounded-md border border-input bg-background p-2 font-mono text-xs text-foreground"
                   />
@@ -495,13 +496,12 @@ export function GenerateCodingEssayDialog({
                     id="coding-sample-out"
                     rows={3}
                     value={codingTask.expectedOutput ?? ""}
-                    onChange={(e) => {
+                    onChange={(e) =>
                       setCodingTask({
                         ...codingTask,
                         expectedOutput: e.target.value,
-                      });
-                      setCodingNotice(null);
-                    }}
+                      })
+                    }
                     disabled={savingCoding}
                     className="w-full rounded-md border border-input bg-background p-2 font-mono text-xs text-foreground"
                   />
@@ -510,10 +510,9 @@ export function GenerateCodingEssayDialog({
 
               <EditableRubric
                 rubric={codingTask.rubric}
-                onChange={(next) => {
-                  setCodingTask({ ...codingTask, rubric: next });
-                  setCodingNotice(null);
-                }}
+                onChange={(next) =>
+                  setCodingTask({ ...codingTask, rubric: next })
+                }
                 disabled={savingCoding}
               />
             </div>
@@ -585,10 +584,7 @@ export function GenerateCodingEssayDialog({
                   <Input
                     id="essay-lib-title"
                     value={essayLibraryTitle}
-                    onChange={(e) => {
-                      setEssayLibraryTitle(e.target.value);
-                      setEssayNotice(null);
-                    }}
+                    onChange={(e) => setEssayLibraryTitle(e.target.value)}
                     disabled={savingEssay}
                   />
                 </div>
@@ -611,11 +607,6 @@ export function GenerateCodingEssayDialog({
                     {savingEssay ? "Saving..." : "Save to Library"}
                   </Button>
                 </div>
-                {essayNotice && (
-                  <p className="w-full text-xs font-medium text-foreground">
-                    {essayNotice}
-                  </p>
-                )}
               </div>
 
               <div className="flex flex-col gap-1.5">
@@ -626,10 +617,9 @@ export function GenerateCodingEssayDialog({
                   id="essay-prompt-draft"
                   rows={4}
                   value={essayTask.prompt}
-                  onChange={(e) => {
-                    setEssayTask({ ...essayTask, prompt: e.target.value });
-                    setEssayNotice(null);
-                  }}
+                  onChange={(e) =>
+                    setEssayTask({ ...essayTask, prompt: e.target.value })
+                  }
                   disabled={savingEssay}
                   className="w-full rounded-md border border-input bg-background p-2 text-sm text-foreground"
                 />
@@ -637,10 +627,9 @@ export function GenerateCodingEssayDialog({
 
               <EditableRubric
                 rubric={essayTask.rubric}
-                onChange={(next) => {
-                  setEssayTask({ ...essayTask, rubric: next });
-                  setEssayNotice(null);
-                }}
+                onChange={(next) =>
+                  setEssayTask({ ...essayTask, rubric: next })
+                }
                 disabled={savingEssay}
               />
             </div>

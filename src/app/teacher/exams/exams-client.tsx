@@ -20,6 +20,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { EmptyState } from "@/components/shared/states";
+import { useToast } from "@/components/shared/toast-provider";
+import { Pagination } from "@/components/shared/pagination";
 import {
   createExamFromGenerationAction,
   deleteExamAction,
@@ -39,6 +41,8 @@ const ALL_LANGUAGES = [
   "C++",
   "C#",
 ] as const;
+
+const PAGE_SIZE = 8;
 
 export interface LibraryPickRow {
   id: string;
@@ -79,9 +83,10 @@ export function ExamsClient({
   libraryItems: LibraryPickRow[];
   classrooms: ClassroomPickRow[];
 }) {
+  const toast = useToast();
+  const [page, setPage] = useState(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
   // Create exam dialog
   const [createOpen, setCreateOpen] = useState(false);
@@ -111,8 +116,13 @@ export function ExamsClient({
   const [editShuffle, setEditShuffle] = useState(false);
 
   const selectedGen = libraryItems.find((g) => g.id === genId) ?? null;
+  const paginatedExams = exams.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
-  function toggleLang(list: string[], setList: (next: string[]) => void, lang: string) {
+  function toggleLang(
+    list: string[],
+    setList: (next: string[]) => void,
+    lang: string
+  ) {
     setList(list.includes(lang) ? list.filter((l) => l !== lang) : [...list, lang]);
   }
 
@@ -125,16 +135,18 @@ export function ExamsClient({
   async function handleCreateExam(e: React.FormEvent) {
     e.preventDefault();
     if (!genId) {
-      setError("Please select a Library item first.");
+      const msg = "Please select a Library item first.";
+      setError(msg);
+      toast.error("Missing Library item", msg);
       return;
     }
     setBusy(true);
     setError(null);
-    setNotice(null);
 
+    const finalTitle = newTitle.trim() || selectedGen?.title || "Untitled Exam";
     const res = await createExamFromGenerationAction({
       generationId: genId,
-      title: newTitle.trim() || selectedGen?.title || "Untitled Exam",
+      title: finalTitle,
       instructions: newInstructions.trim() || undefined,
       allowedLanguages: selectedGen?.kind === "coding" ? newLanguages : [],
       maxTests: newMaxTests,
@@ -146,13 +158,18 @@ export function ExamsClient({
     setBusy(false);
     if (!res.ok) {
       setError(res.error);
+      toast.error("Could not create exam", res.error);
       return;
     }
 
+    toast.success(
+      "Exam created!",
+      `"${finalTitle}" was copied from your Library snapshot.`
+    );
     setCreateOpen(false);
     setNewTitle("");
     setNewInstructions("");
-    setNotice("Exam created from a snapshot of your Library item.");
+    setPage(1);
   }
 
   function openPostDialog(exam: ExamRow) {
@@ -170,7 +187,6 @@ export function ExamsClient({
     if (!postTarget) return;
     setBusy(true);
     setError(null);
-    setNotice(null);
 
     const res = await postExamAction({
       examId: postTarget.id,
@@ -183,11 +199,15 @@ export function ExamsClient({
     setBusy(false);
     if (!res.ok) {
       setError(res.error);
+      toast.error("Posting failed", res.error);
       return;
     }
 
+    toast.success(
+      "Exam posted!",
+      `"${postTarget.title}" is scheduled for ${selectedClassIds.length} class(es).`
+    );
     setPostTarget(null);
-    setNotice("Exam posted to the selected classroom(s).");
   }
 
   function openEditDialog(exam: ExamRow) {
@@ -206,7 +226,6 @@ export function ExamsClient({
     if (!editTarget) return;
     setBusy(true);
     setError(null);
-    setNotice(null);
 
     const res = await updateExamSettingsAction({
       examId: editTarget.id,
@@ -221,25 +240,26 @@ export function ExamsClient({
     setBusy(false);
     if (!res.ok) {
       setError(res.error);
+      toast.error("Update failed", res.error);
       return;
     }
 
+    toast.success("Exam updated!", `Saved settings for "${editTitle.trim()}".`);
     setEditTarget(null);
-    setNotice("Exam settings updated.");
   }
 
   async function handleDelete(exam: ExamRow) {
     setBusy(true);
     setError(null);
-    setNotice(null);
 
     const res = await deleteExamAction(exam.id);
     setBusy(false);
     if (!res.ok) {
       setError(res.error);
+      toast.error("Delete failed", res.error);
       return;
     }
-    setNotice(`Deleted "${exam.title}".`);
+    toast.success("Exam deleted", `Removed "${exam.title}".`);
   }
 
   return (
@@ -266,11 +286,6 @@ export function ExamsClient({
         </Button>
       </div>
 
-      {notice && (
-        <p className="rounded-md border border-border bg-card p-3 text-xs text-foreground">
-          {notice}
-        </p>
-      )}
       {error && (
         <p
           role="alert"
@@ -303,7 +318,7 @@ export function ExamsClient({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {exams.map((exam) => {
+              {paginatedExams.map((exam) => {
                 const isLocked = lockedExamIds.includes(exam.id);
                 const examPostings = postings.filter((p) => p.exam_id === exam.id);
                 return (
@@ -311,7 +326,7 @@ export function ExamsClient({
                     <TableCell className="font-medium text-foreground">
                       {exam.title}
                     </TableCell>
-                    <TableCell className="uppercase text-xs text-muted-foreground">
+                    <TableCell className="text-xs uppercase text-muted-foreground">
                       {exam.type === "mcq" ? "Multiple Choice" : exam.type}
                     </TableCell>
                     <TableCell className="font-mono text-xs text-muted-foreground">
@@ -385,6 +400,14 @@ export function ExamsClient({
               })}
             </TableBody>
           </Table>
+          <div className="px-4 pb-3">
+            <Pagination
+              currentPage={page}
+              totalItems={exams.length}
+              pageSize={PAGE_SIZE}
+              onPageChange={setPage}
+            />
+          </div>
         </div>
       )}
 
