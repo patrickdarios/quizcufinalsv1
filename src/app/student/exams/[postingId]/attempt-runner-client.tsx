@@ -1,0 +1,452 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import {
+  saveAttemptDraftAction,
+  submitAttemptAction,
+  type AttemptRow,
+} from "../actions";
+
+const CHOICE_LETTERS = ["A", "B", "C", "D"];
+
+interface McqQuestion {
+  index: number;
+  question: string;
+  choices: string[];
+}
+
+export interface StudentExamData {
+  id: string;
+  type: "mcq" | "coding" | "essay";
+  title: string;
+  instructions: string;
+  content: Record<string, unknown>;
+  allowed_languages: string[];
+  max_points: number;
+  block_paste: boolean;
+}
+
+function formatRemaining(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+export function AttemptRunnerClient({
+  exam,
+  initialAttempt,
+}: {
+  exam: StudentExamData;
+  initialAttempt: AttemptRow;
+}) {
+  const storageKey = `quizcu_draft_${initialAttempt.id}`;
+  const [attempt, setAttempt] = useState<AttemptRow>(initialAttempt);
+  const [draft, setDraft] = useState<Record<string, unknown>>(
+    initialAttempt.draft ?? {}
+  );
+  const [selectedLanguage, setSelectedLanguage] = useState<string>(
+    initialAttempt.selected_language || exam.allowed_languages[0] || "Java"
+  );
+
+  const [saveState, setSaveState] = useState<
+    "idle" | "saving" | "saved" | "offline" | "error"
+  >("idle");
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(
+    initialAttempt.updated_at ?? null
+  );
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [remainingMs, setRemainingMs] = useState<number>(() =>
+    Math.max(0, new Date(initialAttempt.deadline_at).getTime() - Date.now())
+  );
+
+  const dirtyRef = useRef(false);
+  const autoSubmittedRef = useRef(false);
+  const draftRef = useRef(draft);
+  const langRef = useRef(selectedLanguage);
+
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
+
+  useEffect(() => {
+    langRef.current = selectedLanguage;
+  }, [selectedLanguage]);
+
+  // Load any unsynced localStorage backup on mount (if still in_progress)
+  useEffect(() => {
+    if (attempt.status !== "in_progress") return;
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as {
+        draft?: Record<string, unknown>;
+        selectedLanguage?: string;
+        dirty?: boolean;
+      };
+      if (parsed.dirty && parsed.draft) {
+        queueMicrotask(() => {
+          setDraft(parsed.draft!);
+          if (parsed.selectedLanguage) {
+            setSelectedLanguage(parsed.selectedLanguage);
+          }
+          dirtyRef.current = true;
+          setSaveState("offline");
+        });
+      }
+    } catch {
+      // ignore invalid storage
+    }
+  }, [attempt.status, storageKey]);
+
+  async function flushSave() {
+    if (attempt.status !== "in_progress") return;
+    setSaveState("saving");
+    setError(null);
+
+    const res = await saveAttemptDraftAction({
+      attemptId: attempt.id,
+      draft: draftRef.current,
+      selectedLanguage: exam.type === "coding" ? langRef.current : undefined,
+    });
+
+    if (!res.ok) {
+      if (res.expired) {
+        setAttempt((prev) => ({ ...prev, status: "auto_submitted" }));
+        setError(res.error);
+        try {
+          localStorage.removeItem(storageKey);
+        } catch {}
+        return;
+      }
+      setSaveState("offline");
+      setError("Offline or save failed. Your work is backed up locally and will retry.");
+      return;
+    }
+
+    dirtyRef.current = false;
+    setSaveState("saved");
+    setLastSavedAt(res.savedAt);
+    try {
+      localStorage.removeItem(storageKey);
+    } catch {}
+  }
+
+  // Debounced autosave (1.5s after change)
+  useEffect(() => {
+    if (attempt.status !== "in_progress" || !dirtyRef.current) return;
+    const t = setTimeout(() => {
+      void flushSave();
+    }, 1500);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft, selectedLanguage, attempt.status]);
+
+  // Retry automatically when browser reconnects
+  useEffect(() => {
+    function onOnline() {
+      if (dirtyRef.current && attempt.status === "in_progress") {
+        void flushSave();
+      }
+    }
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attempt.status]);
+
+  // Server-deadline countdown + auto-submit at 00:00
+  useEffect(() => {
+    if (attempt.status !== "in_progress") return;
+
+    const timer = setInterval(() => {
+      const ms = Math.max(0, new Date(attempt.deadline_at).getTime() - Date.now());
+      setRemainingMs(ms);
+      if (ms === 0 && !autoSubmittedRef.current) {
+        autoSubmittedRef.current = true;
+        clearInterval(timer);
+        void handleSubmit(true);
+      }
+    }, 1000);
+
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attempt.status, attempt.deadline_at]);
+
+  function updateDraft(next: Record<string, unknown>, nextLang?: string) {
+    setDraft(next);
+    if (nextLang !== undefined) setSelectedLanguage(nextLang);
+    dirtyRef.current = true;
+    try {
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify({
+          draft: next,
+          selectedLanguage: nextLang ?? selectedLanguage,
+          dirty: true,
+        })
+      );
+    } catch {}
+  }
+
+  async function handleSubmit(auto = false) {
+    if (attempt.status !== "in_progress" || submitting) return;
+    setSubmitting(true);
+    setError(null);
+
+    const res = await submitAttemptAction({
+      attemptId: attempt.id,
+      draft: draftRef.current,
+      selectedLanguage: exam.type === "coding" ? langRef.current : undefined,
+      auto,
+    });
+
+    setSubmitting(false);
+
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+
+    dirtyRef.current = false;
+    setAttempt(res.attempt);
+    try {
+      localStorage.removeItem(storageKey);
+    } catch {}
+  }
+
+  function handlePaste(e: React.ClipboardEvent) {
+    if (exam.block_paste) {
+      e.preventDefault();
+      setError("Paste is disabled for this exam.");
+    }
+  }
+
+  if (attempt.status !== "in_progress") {
+    return (
+      <div className="flex flex-col gap-4 rounded-md border border-border bg-card p-6">
+        <h1 className="text-xl font-semibold text-foreground">{exam.title}</h1>
+        <p className="text-sm text-foreground">
+          Status:{" "}
+          <span className="font-semibold uppercase">
+            {attempt.status.replace("_", " ")}
+          </span>
+        </p>
+        {attempt.submitted_at && (
+          <p className="text-xs text-muted-foreground">
+            Submitted at:{" "}
+            {new Intl.DateTimeFormat("en-PH", {
+              timeZone: "Asia/Manila",
+              month: "short",
+              day: "numeric",
+              hour: "numeric",
+              minute: "2-digit",
+              second: "2-digit",
+            }).format(new Date(attempt.submitted_at))}{" "}
+            (PH Time)
+          </p>
+        )}
+        <p className="text-xs text-muted-foreground">
+          Your saved work has been recorded. You cannot submit this attempt again.
+        </p>
+        <div>
+          <Button variant="outline" size="sm" nativeButton={false} render={<Link href="/student/exams" />}>
+            Back to Exams
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  const questions =
+    exam.type === "mcq" && Array.isArray(exam.content.questions)
+      ? (exam.content.questions as McqQuestion[])
+      : [];
+  const answers = (draft.answers ?? {}) as Record<string, number>;
+
+  return (
+    <div className="flex flex-col gap-6">
+      {/* Sticky header with server-synced timer and save status */}
+      <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-card p-4">
+        <div>
+          <h1 className="text-lg font-semibold text-foreground">{exam.title}</h1>
+          <p className="text-xs text-muted-foreground">
+            {exam.type === "mcq" ? "Multiple Choice" : exam.type.toUpperCase()} ·{" "}
+            {exam.max_points} pts
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="text-right">
+            <p className="font-mono text-lg font-semibold text-foreground">
+              {formatRemaining(remainingMs)}
+            </p>
+            <p className="text-[11px] text-muted-foreground">
+              {saveState === "saving"
+                ? "Saving..."
+                : saveState === "saved"
+                  ? `Saved ${lastSavedAt ? new Date(lastSavedAt).toLocaleTimeString() : ""}`
+                  : saveState === "offline"
+                    ? "Offline backup (will retry)"
+                    : "Autosave ready"}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void flushSave()}
+            disabled={saveState === "saving" || submitting}
+          >
+            Save now
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => void handleSubmit(false)}
+            disabled={submitting}
+          >
+            {submitting ? "Submitting..." : "Submit exam"}
+          </Button>
+        </div>
+      </div>
+
+      {error && (
+        <p
+          role="alert"
+          className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+        >
+          {error}
+        </p>
+      )}
+
+      {exam.instructions && (
+        <div className="rounded-md border border-border bg-card p-4 text-sm text-foreground">
+          {exam.instructions}
+        </div>
+      )}
+
+      {/* MCQ Body */}
+      {exam.type === "mcq" && (
+        <div className="flex flex-col gap-4">
+          {questions.map((q, idx) => (
+            <div
+              key={idx}
+              className="space-y-3 rounded-md border border-border bg-card p-4"
+            >
+              <p className="text-sm font-medium text-foreground">
+                {idx + 1}. {q.question}
+              </p>
+              <div className="grid gap-2">
+                {q.choices.map((choice, cIdx) => {
+                  const selected = answers[String(idx)] === cIdx;
+                  return (
+                    <label
+                      key={cIdx}
+                      className={`flex cursor-pointer items-center gap-2 rounded-md border p-2.5 text-sm ${
+                        selected
+                          ? "border-primary bg-primary/10 text-foreground"
+                          : "border-border bg-background text-foreground"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name={`q-${idx}`}
+                        checked={selected}
+                        onChange={() =>
+                          updateDraft({
+                            ...draft,
+                            answers: { ...answers, [String(idx)]: cIdx },
+                          })
+                        }
+                      />
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {CHOICE_LETTERS[cIdx]}.
+                      </span>
+                      <span>{choice}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Coding Body */}
+      {exam.type === "coding" && (
+        <div className="flex flex-col gap-4 rounded-md border border-border bg-card p-4">
+          {typeof exam.content.sampleInput === "string" &&
+            exam.content.sampleInput && (
+              <div className="text-xs text-muted-foreground">
+                <span className="font-semibold text-foreground">Sample input:</span>{" "}
+                <span className="font-mono">{exam.content.sampleInput}</span>
+              </div>
+            )}
+          {typeof exam.content.expectedOutput === "string" &&
+            exam.content.expectedOutput && (
+              <div className="text-xs text-muted-foreground">
+                <span className="font-semibold text-foreground">
+                  Estimated output:
+                </span>{" "}
+                <span className="font-mono">{exam.content.expectedOutput}</span>
+              </div>
+            )}
+
+          <div className="flex w-48 flex-col gap-1.5">
+            <Label htmlFor="code-lang">Language</Label>
+            <select
+              id="code-lang"
+              value={selectedLanguage}
+              onChange={(e) => updateDraft(draft, e.target.value)}
+              className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground"
+            >
+              {(exam.allowed_languages.length > 0
+                ? exam.allowed_languages
+                : ["Java"]
+              ).map((lang) => (
+                <option key={lang} value={lang}>
+                  {lang}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="code-editor">Your code</Label>
+            <textarea
+              id="code-editor"
+              rows={16}
+              value={typeof draft.code === "string" ? draft.code : ""}
+              onChange={(e) => updateDraft({ ...draft, code: e.target.value })}
+              onPaste={handlePaste}
+              placeholder="Write your solution here..."
+              className="w-full rounded-md border border-input bg-background p-3 font-mono text-xs text-foreground"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Essay Body */}
+      {exam.type === "essay" && (
+        <div className="flex flex-col gap-2 rounded-md border border-border bg-card p-4">
+          <Label htmlFor="essay-editor">Your answer</Label>
+          <textarea
+            id="essay-editor"
+            rows={12}
+            value={typeof draft.essay === "string" ? draft.essay : ""}
+            onChange={(e) => updateDraft({ ...draft, essay: e.target.value })}
+            onPaste={handlePaste}
+            placeholder="Type your response here..."
+            className="w-full rounded-md border border-input bg-background p-3 text-sm text-foreground"
+          />
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Suspense } from "react";
 import { connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
@@ -142,8 +143,8 @@ async function StudentExamsLoader() {
                   {formatManila(posting.closes_at)}
                 </TableCell>
                 <TableCell className="text-right">
-                  <Button size="sm" disabled>
-                    Start exam (M6)
+                  <Button size="sm" nativeButton={false} render={<Link href={`/student/exams/${posting.id}`} />}>
+                    Start / Resume
                   </Button>
                 </TableCell>
               </TableRow>
