@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { CodeEditor } from "@/components/shared/code-editor";
 import {
   saveAttemptDraftAction,
   submitAttemptAction,
@@ -437,57 +438,89 @@ export function AttemptRunnerClient({
 
       {/* Coding Body */}
       {exam.type === "coding" && (
-        <div className="flex flex-col gap-4 rounded-md border border-border bg-card p-4">
-          {typeof exam.content.sampleInput === "string" &&
-            exam.content.sampleInput && (
-              <div className="text-xs text-muted-foreground">
-                <span className="font-semibold text-foreground">Sample input:</span>{" "}
-                <span className="font-mono">{exam.content.sampleInput}</span>
-              </div>
-            )}
-          {typeof exam.content.expectedOutput === "string" &&
-            exam.content.expectedOutput && (
-              <div className="text-xs text-muted-foreground">
-                <span className="font-semibold text-foreground">
-                  Estimated output:
-                </span>{" "}
-                <span className="font-mono">{exam.content.expectedOutput}</span>
-              </div>
-            )}
+        <div className="grid gap-4 lg:grid-cols-12">
+          {/* Left: Instructions & Sample I/O */}
+          <div className="flex flex-col gap-3 rounded-md border border-border bg-card p-4 lg:col-span-5">
+            <h2 className="text-sm font-semibold text-foreground">
+              Instructions
+            </h2>
+            <p className="whitespace-pre-wrap text-sm text-foreground">
+              {typeof exam.content.instructions === "string" &&
+              exam.content.instructions
+                ? exam.content.instructions
+                : exam.instructions || "Write your solution in the editor."}
+            </p>
 
-          <div className="flex w-48 flex-col gap-1.5">
-            <Label htmlFor="code-lang">Language</Label>
-            <select
-              id="code-lang"
-              value={selectedLanguage}
-              onChange={(e) => updateDraft(draft, e.target.value)}
-              className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground"
-            >
-              {(exam.allowed_languages.length > 0
-                ? exam.allowed_languages
-                : ["Java"]
-              ).map((lang) => (
-                <option key={lang} value={lang}>
-                  {lang}
-                </option>
-              ))}
-            </select>
+            {typeof exam.content.sampleInput === "string" &&
+              exam.content.sampleInput && (
+                <div className="rounded-md border border-border bg-background p-3 text-xs">
+                  <p className="mb-1 font-semibold text-foreground">
+                    Sample input
+                  </p>
+                  <pre className="whitespace-pre-wrap font-mono text-muted-foreground">
+                    {exam.content.sampleInput}
+                  </pre>
+                </div>
+              )}
+
+            {typeof exam.content.expectedOutput === "string" &&
+              exam.content.expectedOutput && (
+                <div className="rounded-md border border-border bg-background p-3 text-xs">
+                  <p className="mb-1 font-semibold text-foreground">
+                    Estimated output
+                  </p>
+                  <pre className="whitespace-pre-wrap font-mono text-muted-foreground">
+                    {exam.content.expectedOutput}
+                  </pre>
+                </div>
+              )}
+
+            <p className="mt-auto text-[11px] text-muted-foreground">
+              {exam.block_paste
+                ? "Paste is blocked for this exam. Code is never executed here."
+                : "Paste is allowed for this exam. Code is never executed here."}
+            </p>
           </div>
 
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="code-editor">Your code</Label>
-            <textarea
-              id="code-editor"
-              rows={16}
+          {/* Right: Language selector & Monaco Editor */}
+          <div className="flex flex-col gap-3 rounded-md border border-border bg-card p-4 lg:col-span-7">
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <div className="flex w-52 flex-col gap-1.5">
+                <Label htmlFor="code-lang">Language</Label>
+                <select
+                  id="code-lang"
+                  value={selectedLanguage}
+                  onChange={(e) => updateDraft(draft, e.target.value)}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground"
+                >
+                  {(exam.allowed_languages.length > 0
+                    ? exam.allowed_languages
+                    : ["Java"]
+                  ).map((lang) => (
+                    <option key={lang} value={lang}>
+                      {lang}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <span className="text-xs text-muted-foreground">
+                Switching languages keeps your code.
+              </span>
+            </div>
+
+            <CodeEditor
               value={typeof draft.code === "string" ? draft.code : ""}
-              onChange={(e) => updateDraft({ ...draft, code: e.target.value })}
-              onPaste={handlePaste}
-              placeholder="Write your solution here..."
-              className="w-full rounded-md border border-input bg-background p-3 font-mono text-xs text-foreground"
+              language={selectedLanguage}
+              blockPaste={exam.block_paste}
+              onChange={(nextCode) => updateDraft({ ...draft, code: nextCode })}
+              onPasteBlocked={() =>
+                setError("Paste is disabled for this exam.")
+              }
             />
           </div>
         </div>
       )}
+
 
       {/* Essay Body */}
       {exam.type === "essay" && (
