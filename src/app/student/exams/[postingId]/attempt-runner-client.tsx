@@ -196,6 +196,24 @@ export function AttemptRunnerClient({
 
   async function handleSubmit(auto = false) {
     if (attempt.status !== "in_progress" || submitting) return;
+
+    if (!auto && exam.type === "mcq") {
+      const qs = Array.isArray(exam.content.questions)
+        ? (exam.content.questions as McqQuestion[])
+        : [];
+      const ans = (draft.answers ?? {}) as Record<string, number>;
+      const unanswered = qs.filter(
+        (_, idx) => ans[String(idx)] === undefined || ans[String(idx)] === null
+      ).length;
+
+      if (unanswered > 0) {
+        const proceed = window.confirm(
+          `You have ${unanswered} unanswered question${unanswered === 1 ? "" : "s"}. Unanswered items will be marked blank. Submit anyway?`
+        );
+        if (!proceed) return;
+      }
+    }
+
     setSubmitting(true);
     setError(null);
 
@@ -219,6 +237,7 @@ export function AttemptRunnerClient({
       localStorage.removeItem(storageKey);
     } catch {}
   }
+
 
   function handlePaste(e: React.ClipboardEvent) {
     if (exam.block_paste) {
@@ -334,9 +353,47 @@ export function AttemptRunnerClient({
       {/* MCQ Body */}
       {exam.type === "mcq" && (
         <div className="flex flex-col gap-4">
+          {/* Question Navigator */}
+          <div className="rounded-md border border-border bg-card p-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span className="font-medium text-foreground">
+                Question Navigator
+              </span>
+              <span>
+                {questions.filter((_, i) => answers[String(i)] !== undefined).length}
+                {" / "}
+                {questions.length} answered
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {questions.map((_, idx) => {
+                const isAnswered = answers[String(idx)] !== undefined;
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() =>
+                      document
+                        .getElementById(`question-${idx}`)
+                        ?.scrollIntoView({ behavior: "smooth", block: "center" })
+                    }
+                    className={`h-8 w-8 rounded border font-mono text-xs transition ${
+                      isAnswered
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border bg-background text-muted-foreground hover:border-foreground"
+                    }`}
+                  >
+                    {idx + 1}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {questions.map((q, idx) => (
             <div
               key={idx}
+              id={`question-${idx}`}
               className="space-y-3 rounded-md border border-border bg-card p-4"
             >
               <p className="text-sm font-medium text-foreground">

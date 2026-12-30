@@ -1,5 +1,6 @@
 "use server";
 
+import { createAdminClient } from "@/lib/supabase/admin";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 
@@ -54,6 +55,96 @@ function isDraftEmpty(draft: Record<string, unknown> | null | undefined): boolea
 }
 
 /**
+ * Deterministic server-side MCQ scoring against exam_keys.answer_key.
+ * Uses admin client strictly on the server so students never have read access to exam_keys.
+ * Unanswered items are explicitly marked "blank".
+ */
+async function scoreMcqAttemptServerSide(attempt: AttemptRow): Promise<void> {
+  try {
+    const admin = createAdminClient();
+
+    const { data: posting } = await admin
+      .from("exam_postings")
+      .select("exam_id, exam:exams(type, content)")
+      .eq("id", attempt.posting_id)
+      .maybeSingle();
+
+    const exam = (
+      posting as unknown as {
+        exam_id: string;
+        exam: { type: string; content: Record<string, unknown> } | null;
+      } | null
+    )?.exam;
+
+    if (!posting || !exam || exam.type !== "mcq") return;
+
+    const { data: keyRow } = await admin
+      .from("exam_keys")
+      .select("answer_key")
+      .eq("exam_id", posting.exam_id)
+      .maybeSingle();
+
+    const answersKey = Array.isArray(
+      (keyRow?.answer_key as { answers?: unknown[] } | null)?.answers
+    )
+      ? ((keyRow?.answer_key as {
+          answers: Array<{ index: number; correctIndex: number }>;
+        }).answers ?? [])
+      : [];
+
+    if (answersKey.length === 0) return;
+
+    const studentAnswers = (
+      attempt.draft && typeof attempt.draft.answers === "object"
+        ? attempt.draft.answers
+        : {}
+    ) as Record<string, number | undefined>;
+
+    let score = 0;
+    let answeredCount = 0;
+    const itemResults = answersKey.map((item) => {
+      const rawChoice = studentAnswers[String(item.index)];
+      const isBlank =
+        rawChoice === undefined || rawChoice === null || Number.isNaN(Number(rawChoice));
+      if (isBlank) {
+        return { index: item.index, status: "blank", correct: false };
+      }
+      answeredCount += 1;
+      const isCorrect = Number(rawChoice) === Number(item.correctIndex);
+      if (isCorrect) score += 1;
+      return {
+        index: item.index,
+        status: isCorrect ? "correct" : "incorrect",
+        correct: isCorrect,
+      };
+    });
+
+    const nowIso = new Date().toISOString();
+    await admin.from("evaluations").upsert(
+      {
+        attempt_id: attempt.id,
+        grading_status: answeredCount === 0 ? "blank" : "released",
+        teacher_scores: {
+          type: "mcq",
+          correct: score,
+          total: answersKey.length,
+          answered: answeredCount,
+          blank: answersKey.length - answeredCount,
+          items: itemResults,
+        },
+        final_score: score,
+        released_at: nowIso,
+        updated_at: nowIso,
+      },
+      { onConflict: "attempt_id" }
+    );
+  } catch (err) {
+    console.warn("[scoreMcqAttemptServerSide] failed:", err);
+  }
+}
+
+
+/**
  * Finalizes an in_progress attempt if its server deadline has already passed.
  * Uses the last saved draft in the database so closed-browser timeouts lose no saved work.
  */
@@ -84,6 +175,13 @@ export async function finalizeExpiredAttemptIfNeeded(
     .select("*")
     .maybeSingle();
 
+      const finalizedRow =
+    (updated as AttemptRow | null) ?? {
+      ...attempt,
+      status: nextStatus,
+      submitted_at: nowIso,
+    };
+  await scoreMcqAttemptServerSide(finalizedRow);
   return (updated as AttemptRow | null) ?? { ...attempt, status: nextStatus, submitted_at: nowIso };
 }
 
@@ -181,8 +279,6 @@ export async function startOrResumeAttemptAction(
     return { ok: false, error: insertErr?.message ?? "Failed to start attempt." };
   }
 
-  revalidatePath("/student/exams");
-  revalidatePath("/teacher/exams");
   return { ok: true, attempt: created as AttemptRow };
 }
 
@@ -317,6 +413,7 @@ export async function submitAttemptAction(input: {
     return { ok: false, error: "Attempt was already submitted." };
   }
 
+  await scoreMcqAttemptServerSide(updated as AttemptRow);
   revalidatePath("/student/exams");
   revalidatePath(`/student/exams/${row.posting_id}`);
   return { ok: true, attempt: updated as AttemptRow };
