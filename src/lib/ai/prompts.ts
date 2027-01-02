@@ -78,3 +78,56 @@ Create 3 or 4 short rubric criteria totaling exactly ${params.points}, judging u
 export function buildEssayUserContent(codingInstructions: string): string {
   return `<instructions>\n${codingInstructions}\n</instructions>`;
 }
+
+export function buildGradeCodingSystemPrompt(): string {
+  return `${SHARED_SYSTEM_BLOCK}
+
+Grade the program in <code> for the task in <instructions> using only the given rubric.
+For each criterion give points from 0 to its maximum and a 1-2 sentence reason that refers to the student's code.
+The code was not run, so do not claim test results.
+Set needsReview to true if you are unsure.`;
+}
+
+export function buildGradeCodingUserContent(params: {
+  language: string;
+  instructions: string;
+  rubricJson: string;
+  code: string;
+}): string {
+  return `<instructions>\nLanguage: ${params.language}\n${params.instructions}\n</instructions>
+
+<rubric>
+${params.rubricJson}
+</rubric>
+
+<code>
+${params.code}
+</code>`;
+}
+
+export function buildGradeEssaySystemPrompt(): string {
+  return `${SHARED_SYSTEM_BLOCK}
+
+Grade the essay in <essay> using only the rubric. Compare it with the student's program in <code>:
+reward accurate explanation of what that code actually does, and point out claims that do not match it.
+Do not reward length. Do not guess whether AI wrote it.
+Give points and a 1-2 sentence reason per criterion. Set needsReview to true if unsure.`;
+}
+
+export function buildGradeEssayUserContent(params: {
+  rubricJson: string;
+  code: string;
+  essay: string;
+}): string {
+  return `<rubric>
+${params.rubricJson}
+</rubric>
+
+<code>
+${params.code || "(No linked code submitted.)"}
+</code>
+
+<essay>
+${params.essay}
+</essay>`;
+}
