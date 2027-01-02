@@ -101,8 +101,9 @@ export async function registerAndExtractMaterialAction(input: {
       size_bytes: input.sizeBytes,
       extracted_text: extractedText || null,
     })
-
-    .select("id, title, storage_path, mime_type, size_bytes, extracted_text, created_at")
+    .select(
+      "id, title, storage_path, mime_type, size_bytes, extracted_text, archived_at, created_at"
+    )
     .single();
 
   if (insertError) {
@@ -116,6 +117,31 @@ export async function registerAndExtractMaterialAction(input: {
     data,
     warning: extractWarning,
   };
+}
+
+export async function archiveMaterialAction(
+  materialId: string,
+  archive: boolean
+) {
+  const auth = await requireTeacher();
+  if (auth.error || !auth.supabase || !auth.userId) {
+    return { error: auth.error ?? "Unauthorized." };
+  }
+
+  const { error } = await auth.supabase
+    .from("materials")
+    .update({
+      archived_at: archive ? new Date().toISOString() : null,
+    })
+    .eq("id", materialId)
+    .eq("teacher_id", auth.userId);
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  revalidatePath("/teacher/materials");
+  return { error: null };
 }
 
 export async function deleteMaterialAction(materialId: string) {

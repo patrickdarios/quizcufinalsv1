@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -23,12 +23,14 @@ import { EmptyState } from "@/components/shared/states";
 import { useToast } from "@/components/shared/toast-provider";
 import { Pagination } from "@/components/shared/pagination";
 import {
+  archiveExamAction,
   createExamFromGenerationAction,
   deleteExamAction,
   postExamAction,
   updateExamSettingsAction,
   type ExamPostingRow,
   type ExamRow,
+  type ExamType,
 } from "./actions";
 
 const ALL_LANGUAGES = [
@@ -46,7 +48,7 @@ const PAGE_SIZE = 8;
 
 export interface LibraryPickRow {
   id: string;
-  kind: "mcq" | "coding" | "essay";
+  kind: ExamType;
   title: string;
 }
 
@@ -84,13 +86,17 @@ export function ExamsClient({
   classrooms: ClassroomPickRow[];
 }) {
   const toast = useToast();
+  const [search, setSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState<"all" | ExamType>("all");
+  const [statusFilter, setStatusFilter] = useState<"active" | "archived" | "all">("active");
   const [page, setPage] = useState(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Create exam dialog
   const [createOpen, setCreateOpen] = useState(false);
-  const [genId, setGenId] = useState(libraryItems[0]?.id ?? "");
+  const [newExamType, setNewExamType] = useState<ExamType>("mcq");
+  const [genId, setGenId] = useState("");
   const [newTitle, setNewTitle] = useState("");
   const [newInstructions, setNewInstructions] = useState("");
   const [newLanguages, setNewLanguages] = useState<string[]>(["Java"]);
@@ -115,8 +121,57 @@ export function ExamsClient({
   const [editBlockPaste, setEditBlockPaste] = useState(true);
   const [editShuffle, setEditShuffle] = useState(false);
 
-  const selectedGen = libraryItems.find((g) => g.id === genId) ?? null;
-  const paginatedExams = exams.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const filteredLibraryByType = useMemo(
+    () => libraryItems.filter((item) => item.kind === newExamType),
+    [libraryItems, newExamType]
+  );
+
+  const selectedGen =
+    filteredLibraryByType.find((g) => g.id === genId) ?? null;
+
+  const filteredExams = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return exams.filter((exam) => {
+      const isArchived = Boolean(exam.archived_at);
+      if (statusFilter === "active" && isArchived) return false;
+      if (statusFilter === "archived" && !isArchived) return false;
+      if (typeFilter !== "all" && exam.type !== typeFilter) return false;
+      if (!q) return true;
+      return (
+        exam.title.toLowerCase().includes(q) ||
+        exam.type.toLowerCase().includes(q)
+      );
+    });
+  }, [exams, search, typeFilter, statusFilter]);
+
+  const paginatedExams = filteredExams.slice(
+    (page - 1) * PAGE_SIZE,
+    page * PAGE_SIZE
+  );
+
+  function openCreateDialog() {
+    const firstType = libraryItems[0]?.kind ?? "mcq";
+    const matching = libraryItems.filter((i) => i.kind === firstType);
+    setNewExamType(firstType);
+    setGenId(matching[0]?.id ?? "");
+    setNewTitle(matching[0]?.title ?? "");
+    setNewInstructions("");
+    setNewBlockPaste(firstType !== "mcq");
+    setError(null);
+    setCreateOpen(true);
+  }
+
+  function handleExamTypeChange(nextType: ExamType) {
+    setNewExamType(nextType);
+    const matching = libraryItems.filter((i) => i.kind === nextType);
+    setGenId(matching[0]?.id ?? "");
+    setNewTitle(matching[0]?.title ?? "");
+    if (nextType === "mcq") {
+      setNewBlockPaste(false);
+    } else {
+      setNewBlockPaste(true);
+    }
+  }
 
   function toggleLang(
     list: string[],
@@ -135,7 +190,7 @@ export function ExamsClient({
   async function handleCreateExam(e: React.FormEvent) {
     e.preventDefault();
     if (!genId) {
-      const msg = "Please select a Library item first.";
+      const msg = "Please select a Library item matching this exam type.";
       setError(msg);
       toast.error("Missing Library item", msg);
       return;
@@ -148,10 +203,10 @@ export function ExamsClient({
       generationId: genId,
       title: finalTitle,
       instructions: newInstructions.trim() || undefined,
-      allowedLanguages: selectedGen?.kind === "coding" ? newLanguages : [],
+      allowedLanguages: newExamType === "coding" ? newLanguages : [],
       maxTests: newMaxTests,
       testCooldownSeconds: newCooldown,
-      blockPaste: newBlockPaste,
+      blockPaste: newExamType === "mcq" ? false : newBlockPaste,
       shuffleQuestions: newShuffle,
     });
 
@@ -216,7 +271,7 @@ export function ExamsClient({
     setEditInstructions(exam.instructions);
     setEditLanguages(exam.allowed_languages ?? []);
     setEditMaxTests(exam.max_tests);
-    setEditBlockPaste(exam.block_paste);
+    setEditBlockPaste(exam.type === "mcq" ? false : exam.block_paste);
     setEditShuffle(exam.shuffle_questions);
     setError(null);
   }
@@ -233,7 +288,7 @@ export function ExamsClient({
       instructions: editInstructions,
       allowedLanguages: editLanguages,
       maxTests: editMaxTests,
-      blockPaste: editBlockPaste,
+      blockPaste: editTarget.type === "mcq" ? false : editBlockPaste,
       shuffleQuestions: editShuffle,
     });
 
@@ -248,7 +303,34 @@ export function ExamsClient({
     setEditTarget(null);
   }
 
-  async function handleDelete(exam: ExamRow) {
+  async function handleArchiveToggle(exam: ExamRow) {
+    const shouldArchive = !exam.archived_at;
+    setBusy(true);
+    setError(null);
+
+    const res = await archiveExamAction(exam.id, shouldArchive);
+    setBusy(false);
+
+    if (!res.ok) {
+      setError(res.error);
+      toast.error(shouldArchive ? "Archive failed" : "Restore failed", res.error);
+      return;
+    }
+
+    toast.success(
+      shouldArchive ? "Exam archived" : "Exam restored",
+      shouldArchive
+        ? `"${exam.title}" moved to archive.`
+        : `"${exam.title}" is active again.`
+    );
+  }
+
+  async function handleDelete(exam: ExamRow, isLocked: boolean) {
+    const confirmMsg = isLocked
+      ? `Delete "${exam.title}"? This exam has student attempts/postings which will also be removed.`
+      : `Delete "${exam.title}" permanently?`;
+    if (!window.confirm(confirmMsg)) return;
+
     setBusy(true);
     setError(null);
 
@@ -275,15 +357,48 @@ export function ExamsClient({
         <Button
           size="sm"
           disabled={libraryItems.length === 0}
-          onClick={() => {
-            setGenId(libraryItems[0]?.id ?? "");
-            setNewTitle(libraryItems[0]?.title ?? "");
-            setError(null);
-            setCreateOpen(true);
-          }}
+          onClick={openCreateDialog}
         >
           Create exam
         </Button>
+      </div>
+
+      {/* Filters */}
+      <div className="flex flex-wrap items-center gap-3">
+        <Input
+          value={search}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPage(1);
+          }}
+          placeholder="Search exam title..."
+          className="max-w-xs"
+        />
+        <select
+          value={typeFilter}
+          onChange={(e) => {
+            setTypeFilter(e.target.value as "all" | ExamType);
+            setPage(1);
+          }}
+          className="flex h-9 rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground"
+        >
+          <option value="all">All types</option>
+          <option value="mcq">Multiple Choice</option>
+          <option value="coding">Coding</option>
+          <option value="essay">Essay</option>
+        </select>
+        <select
+          value={statusFilter}
+          onChange={(e) => {
+            setStatusFilter(e.target.value as "active" | "archived" | "all");
+            setPage(1);
+          }}
+          className="flex h-9 rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground"
+        >
+          <option value="active">Active</option>
+          <option value="archived">Archived</option>
+          <option value="all">All statuses</option>
+        </select>
       </div>
 
       {error && (
@@ -295,13 +410,17 @@ export function ExamsClient({
         </p>
       )}
 
-      {exams.length === 0 ? (
+      {filteredExams.length === 0 ? (
         <EmptyState
-          title="No exams created yet"
+          title={
+            statusFilter === "archived"
+              ? "No archived exams"
+              : "No exams found"
+          }
           description={
             libraryItems.length === 0
               ? "Generate and save an item in your Library first, then create an exam here."
-              : "Click 'Create exam' above to copy a Library item into a new exam."
+              : "Click 'Create exam' above or adjust your filters."
           }
         />
       ) : (
@@ -320,11 +439,17 @@ export function ExamsClient({
             <TableBody>
               {paginatedExams.map((exam) => {
                 const isLocked = lockedExamIds.includes(exam.id);
+                const isArchived = Boolean(exam.archived_at);
                 const examPostings = postings.filter((p) => p.exam_id === exam.id);
                 return (
                   <TableRow key={exam.id}>
                     <TableCell className="font-medium text-foreground">
-                      {exam.title}
+                      <span>{exam.title}</span>
+                      {isArchived && (
+                        <span className="ml-2 rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground">
+                          Archived
+                        </span>
+                      )}
                     </TableCell>
                     <TableCell className="text-xs uppercase text-muted-foreground">
                       {exam.type === "mcq" ? "Multiple Choice" : exam.type}
@@ -388,8 +513,17 @@ export function ExamsClient({
                           type="button"
                           variant="outline"
                           size="sm"
-                          disabled={busy || isLocked}
-                          onClick={() => handleDelete(exam)}
+                          disabled={busy}
+                          onClick={() => handleArchiveToggle(exam)}
+                        >
+                          {isArchived ? "Restore" : "Archive"}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => handleDelete(exam, isLocked)}
                         >
                           Delete
                         </Button>
@@ -403,7 +537,7 @@ export function ExamsClient({
           <div className="px-4 pb-3">
             <Pagination
               currentPage={page}
-              totalItems={exams.length}
+              totalItems={filteredExams.length}
               pageSize={PAGE_SIZE}
               onPageChange={setPage}
             />
@@ -417,32 +551,56 @@ export function ExamsClient({
           <DialogHeader>
             <DialogTitle>Create exam from Library</DialogTitle>
             <DialogDescription>
-              Copies the item&apos;s content into this exam so later Library
-              edits won&apos;t change it.
+              Choose an exam type first to filter your Library items.
             </DialogDescription>
           </DialogHeader>
 
           <form onSubmit={handleCreateExam} className="flex flex-col gap-4">
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="exam-gen-select">Library item</Label>
+              <Label htmlFor="exam-type-select">Exam type</Label>
               <select
-                id="exam-gen-select"
-                value={genId}
-                onChange={(e) => {
-                  const nextId = e.target.value;
-                  setGenId(nextId);
-                  const found = libraryItems.find((g) => g.id === nextId);
-                  if (found) setNewTitle(found.title);
-                }}
+                id="exam-type-select"
+                value={newExamType}
+                onChange={(e) =>
+                  handleExamTypeChange(e.target.value as ExamType)
+                }
                 className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground"
-                required
               >
-                {libraryItems.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    [{item.kind.toUpperCase()}] {item.title}
-                  </option>
-                ))}
+                <option value="mcq">Multiple Choice (MCQ)</option>
+                <option value="coding">Coding</option>
+                <option value="essay">Essay</option>
               </select>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="exam-gen-select">Library item</Label>
+              {filteredLibraryByType.length === 0 ? (
+                <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                  No active {newExamType.toUpperCase()} items found in your
+                  Library. Generate one from Materials first.
+                </p>
+              ) : (
+                <select
+                  id="exam-gen-select"
+                  value={genId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setGenId(nextId);
+                    const found = filteredLibraryByType.find(
+                      (g) => g.id === nextId
+                    );
+                    if (found) setNewTitle(found.title);
+                  }}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground"
+                  required
+                >
+                  {filteredLibraryByType.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.title}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
             <div className="flex flex-col gap-1.5">
@@ -466,7 +624,7 @@ export function ExamsClient({
               />
             </div>
 
-            {selectedGen?.kind === "coding" && (
+            {newExamType === "coding" && (
               <div className="space-y-3 rounded-md border border-border p-3">
                 <Label>Allowed languages</Label>
                 <div className="flex flex-wrap gap-2">
@@ -513,15 +671,17 @@ export function ExamsClient({
             )}
 
             <div className="flex flex-wrap gap-4 text-xs">
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={newBlockPaste}
-                  onChange={(e) => setNewBlockPaste(e.target.checked)}
-                />
-                Block paste
-              </label>
-              {selectedGen?.kind === "mcq" && (
+              {newExamType !== "mcq" && (
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={newBlockPaste}
+                    onChange={(e) => setNewBlockPaste(e.target.checked)}
+                  />
+                  Block paste
+                </label>
+              )}
+              {newExamType === "mcq" && (
                 <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
@@ -541,7 +701,10 @@ export function ExamsClient({
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={busy}>
+              <Button
+                type="submit"
+                disabled={busy || filteredLibraryByType.length === 0}
+              >
                 {busy ? "Creating..." : "Create exam"}
               </Button>
             </div>
@@ -701,14 +864,16 @@ export function ExamsClient({
             )}
 
             <div className="flex flex-wrap gap-4 text-xs">
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={editBlockPaste}
-                  onChange={(e) => setEditBlockPaste(e.target.checked)}
-                />
-                Block paste
-              </label>
+              {editTarget?.type !== "mcq" && (
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={editBlockPaste}
+                    onChange={(e) => setEditBlockPaste(e.target.checked)}
+                  />
+                  Block paste
+                </label>
+              )}
               {editTarget?.type === "mcq" && (
                 <label className="flex items-center gap-2">
                   <input

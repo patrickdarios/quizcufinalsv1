@@ -7,7 +7,9 @@ const TEACHER_NAV = [
   { href: "/teacher/library", label: "Library" },
   { href: "/teacher/exams", label: "Exams" },
   { href: "/teacher/results", label: "Results" },
+  { href: "/teacher/profile", label: "Profile" },
 ];
+
 
 export default function TeacherLayout({
   children,

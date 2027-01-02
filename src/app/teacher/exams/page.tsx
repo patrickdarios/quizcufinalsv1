@@ -26,6 +26,7 @@ async function TeacherExamsLoader() {
         .from("generations")
         .select("id, kind, title")
         .eq("teacher_id", teacherId)
+        .is("archived_at", null)
         .order("created_at", { ascending: false }),
       supabase
         .from("classrooms")

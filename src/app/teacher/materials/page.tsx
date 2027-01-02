@@ -18,7 +18,7 @@ async function MaterialsData() {
   const { data: materials, error } = await supabase
     .from("materials")
     .select(
-      "id, title, storage_path, mime_type, size_bytes, extracted_text, created_at"
+      "id, title, storage_path, mime_type, size_bytes, extracted_text, archived_at, created_at"
     )
     .eq("teacher_id", userData.user.id)
     .order("created_at", { ascending: false });

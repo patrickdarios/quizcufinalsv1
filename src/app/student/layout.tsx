@@ -4,7 +4,9 @@ const STUDENT_NAV: NavItem[] = [
   { label: "My classes", href: "/student/classes" },
   { label: "Exams", href: "/student/exams" },
   { label: "Scores", href: "/student/scores" },
+  { label: "Profile", href: "/student/profile" },
 ];
+
 
 export default function StudentLayout({
   children,

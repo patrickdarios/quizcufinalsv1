@@ -27,7 +27,7 @@ async function LibraryContent() {
   const { data: items } = await supabase
     .from("generations")
     .select(
-      "id, teacher_id, material_id, parent_id, kind, title, version, payload, model_name, created_at, updated_at"
+      "id, teacher_id, material_id, parent_id, kind, title, version, payload, model_name, archived_at, created_at, updated_at"
     )
     .eq("teacher_id", userData.user.id)
     .order("created_at", { ascending: false });

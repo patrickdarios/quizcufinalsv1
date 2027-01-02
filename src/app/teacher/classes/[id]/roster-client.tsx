@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,6 +12,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { EmptyState } from "@/components/shared/states";
+import { useToast } from "@/components/shared/toast-provider";
 import {
   addStudentsAction,
   regenerateJoinCodeAction,
@@ -39,6 +40,8 @@ export function RosterClient({
   };
   initialEnrollments: EnrollmentRow[];
 }) {
+  const toast = useToast();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [joinCode, setJoinCode] = useState(classroom.join_code);
   const [copied, setCopied] = useState(false);
   const [rawEmails, setRawEmails] = useState("");
@@ -49,6 +52,7 @@ export function RosterClient({
   async function handleCopy() {
     await navigator.clipboard.writeText(joinCode);
     setCopied(true);
+    toast.success("Copied join code", joinCode);
     setTimeout(() => setCopied(false), 1500);
   }
 
@@ -60,10 +64,12 @@ export function RosterClient({
     setBusy(false);
     if (res.error || !res.data) {
       setError(res.error ?? "Could not regenerate join code.");
+      toast.error("Failed", res.error ?? "Could not regenerate join code.");
       return;
     }
     setJoinCode(res.data.join_code);
     setNotice("Join code regenerated.");
+    toast.success("Join code regenerated", res.data.join_code);
   }
 
   async function handleAddStudents(e: React.FormEvent) {
@@ -79,6 +85,7 @@ export function RosterClient({
     setBusy(false);
     if (res.error) {
       setError(res.error);
+      toast.error("Could not add students", res.error);
       return;
     }
     setRawEmails("");
@@ -86,7 +93,81 @@ export function RosterClient({
       res.invalidEmails && res.invalidEmails.length > 0
         ? ` Skipped invalid: ${res.invalidEmails.join(", ")}.`
         : "";
-    setNotice(`Processed ${res.added} student email(s).${invalidNote}`);
+    const msg = `Processed ${res.added} student email(s).${invalidNote}`;
+    setNotice(msg);
+    toast.success("Roster updated", msg);
+  }
+
+  async function handleCsvImport(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+
+    try {
+      const text = await file.text();
+      // Extract email-like tokens from any CSV/TXT format
+      const matches = text.match(/[^\s,;:"'<>]+@[^\s,;:"'<>]+\.[^\s,;:"'<>]+/g) ?? [];
+      if (matches.length === 0) {
+        const msg = "No email addresses found in the selected CSV file.";
+        setError(msg);
+        toast.error("CSV import failed", msg);
+        setBusy(false);
+        return;
+      }
+
+      const res = await addStudentsAction({
+        classroomId: classroom.id,
+        rawEmails: matches.join("\n"),
+      });
+
+      if (res.error) {
+        setError(res.error);
+        toast.error("CSV import failed", res.error);
+      } else {
+        const msg = `Imported ${res.added} student email(s) from ${file.name}.`;
+        setNotice(msg);
+        toast.success("CSV imported", msg);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not read CSV file.";
+      setError(msg);
+      toast.error("CSV import failed", msg);
+    } finally {
+      setBusy(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
+  function handleCsvExport() {
+    if (initialEnrollments.length === 0) {
+      toast.error("Nothing to export", "No students enrolled yet.");
+      return;
+    }
+
+    const header = "email,status,added_by,created_at";
+    const rows = initialEnrollments.map((r) => {
+      const status = r.student_id ? "joined" : "invited";
+      return [
+        `"${r.student_email.replace(/"/g, '""')}"`,
+        status,
+        r.added_by,
+        r.created_at,
+      ].join(",");
+    });
+
+    const csv = [header, ...rows].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const safeSection = (classroom.section ?? "class").replace(/[^a-zA-Z0-9_-]/g, "_");
+    const safeName = classroom.name.replace(/[^a-zA-Z0-9_-]/g, "_");
+    a.href = url;
+    a.download = `${safeSection}_${safeName}_roster.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success("CSV exported", `Downloaded ${initialEnrollments.length} row(s).`);
   }
 
   async function handleRemove(enrollmentId: string) {
@@ -100,7 +181,10 @@ export function RosterClient({
     setBusy(false);
     if (res.error) {
       setError(res.error);
+      toast.error("Remove failed", res.error);
+      return;
     }
+    toast.success("Student removed", "Removed from this class roster.");
   }
 
   return (
@@ -152,18 +236,48 @@ export function RosterClient({
         onSubmit={handleAddStudents}
         className="flex flex-col gap-3 rounded-md border border-border bg-card p-4"
       >
-        <div>
-          <label
-            htmlFor="bulk-emails"
-            className="text-sm font-medium text-foreground"
-          >
-            Add students by email
-          </label>
-          <p className="text-xs text-muted-foreground">
-            Paste one or many emails separated by commas, spaces, or new lines.
-            Students who have not signed in yet will see this class once they sign in.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <label
+              htmlFor="bulk-emails"
+              className="text-sm font-medium text-foreground"
+            >
+              Add students by email or CSV
+            </label>
+            <p className="text-xs text-muted-foreground">
+              Paste emails separated by commas, spaces, or new lines — or import a CSV file.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".csv,.txt"
+              onChange={handleCsvImport}
+              className="hidden"
+              disabled={busy}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              Import CSV
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busy || initialEnrollments.length === 0}
+              onClick={handleCsvExport}
+            >
+              Export CSV
+            </Button>
+          </div>
         </div>
+
         <textarea
           id="bulk-emails"
           rows={3}
@@ -192,7 +306,7 @@ export function RosterClient({
         {initialEnrollments.length === 0 ? (
           <EmptyState
             title="No students enrolled yet"
-            description="Share the join code above or add student emails using the box above."
+            description="Share the join code above, paste emails, or import a CSV file."
           />
         ) : (
           <div className="rounded-md border border-border bg-card">

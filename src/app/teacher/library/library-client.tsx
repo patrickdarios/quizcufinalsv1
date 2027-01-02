@@ -23,6 +23,7 @@ import { EmptyState } from "@/components/shared/states";
 import { useToast } from "@/components/shared/toast-provider";
 import { Pagination } from "@/components/shared/pagination";
 import {
+  archiveGenerationAction,
   deleteGenerationAction,
   duplicateGenerationAction,
   updateGenerationAction,
@@ -64,6 +65,7 @@ export function LibraryClient({
   const toast = useToast();
   const [search, setSearch] = useState("");
   const [kindFilter, setKindFilter] = useState<"all" | GenerationKind>("all");
+  const [statusFilter, setStatusFilter] = useState<"active" | "archived" | "all">("active");
   const [page, setPage] = useState(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -81,15 +83,18 @@ export function LibraryClient({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return initialItems.filter((item) => {
+      const isArchived = Boolean(item.archived_at);
+      if (statusFilter === "active" && isArchived) return false;
+      if (statusFilter === "archived" && !isArchived) return false;
       if (kindFilter !== "all" && item.kind !== kindFilter) return false;
       if (!q) return true;
       return (
         item.title.toLowerCase().includes(q) ||
         item.kind.toLowerCase().includes(q) ||
-        (item.model_name ?? "").toLowerCase().includes(q)
+        KIND_LABELS[item.kind].toLowerCase().includes(q)
       );
     });
-  }, [initialItems, search, kindFilter]);
+  }, [initialItems, search, kindFilter, statusFilter]);
 
   const paginatedItems = filtered.slice(
     (page - 1) * PAGE_SIZE,
@@ -247,6 +252,28 @@ export function LibraryClient({
     setPage(1);
   }
 
+  async function handleArchiveToggle(item: GenerationRow) {
+    const shouldArchive = !item.archived_at;
+    setBusy(true);
+    setError(null);
+
+    const res = await archiveGenerationAction(item.id, shouldArchive);
+    setBusy(false);
+
+    if (!res.ok) {
+      setError(res.error);
+      toast.error(shouldArchive ? "Archive failed" : "Restore failed", res.error);
+      return;
+    }
+
+    toast.success(
+      shouldArchive ? "Archived" : "Restored",
+      shouldArchive
+        ? `"${item.title}" moved to archive.`
+        : `"${item.title}" is active again.`
+    );
+  }
+
   async function handleDelete(item: GenerationRow) {
     setBusy(true);
     setError(null);
@@ -268,7 +295,7 @@ export function LibraryClient({
       <div>
         <h1 className="text-xl font-semibold text-foreground">Library</h1>
         <p className="text-sm text-muted-foreground">
-          Saved AI outputs. Search, filter, edit, delete, or duplicate/reuse
+          Saved AI outputs. Search, filter, edit, archive, duplicate, or delete
           any item with no AI call.
         </p>
       </div>
@@ -280,7 +307,7 @@ export function LibraryClient({
             setSearch(e.target.value);
             setPage(1);
           }}
-          placeholder="Search title, type, or model..."
+          placeholder="Search title or type..."
           className="max-w-xs"
         />
         <select
@@ -296,6 +323,18 @@ export function LibraryClient({
           <option value="coding">Coding</option>
           <option value="essay">Essay</option>
         </select>
+        <select
+          value={statusFilter}
+          onChange={(e) => {
+            setStatusFilter(e.target.value as "active" | "archived" | "all");
+            setPage(1);
+          }}
+          className="flex h-9 rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground"
+        >
+          <option value="active">Active</option>
+          <option value="archived">Archived</option>
+          <option value="all">All statuses</option>
+        </select>
         {error && (
           <p role="alert" className="text-xs text-destructive">
             {error}
@@ -305,8 +344,16 @@ export function LibraryClient({
 
       {filtered.length === 0 ? (
         <EmptyState
-          title="No saved outputs yet"
-          description="Generate MCQs, a coding task, or an essay prompt from Materials to save it here."
+          title={
+            statusFilter === "archived"
+              ? "No archived outputs"
+              : "No saved outputs found"
+          }
+          description={
+            statusFilter === "archived"
+              ? "Archived library items will appear here when you archive them."
+              : "Generate MCQs, a coding task, or an essay prompt from Materials, or adjust your filters."
+          }
         />
       ) : (
         <div className="rounded-md border border-border bg-card">
@@ -315,59 +362,68 @@ export function LibraryClient({
               <TableRow>
                 <TableHead>Title</TableHead>
                 <TableHead>Type</TableHead>
-                <TableHead>Version</TableHead>
-                <TableHead>Model</TableHead>
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {paginatedItems.map((item) => (
-                <TableRow key={item.id}>
-                  <TableCell className="font-medium text-foreground">
-                    {item.title}
-                  </TableCell>
-                  <TableCell className="text-xs">
-                    {KIND_LABELS[item.kind]}
-                  </TableCell>
-                  <TableCell className="font-mono text-xs">
-                    v{item.version}
-                  </TableCell>
-                  <TableCell className="font-mono text-xs text-muted-foreground">
-                    {item.model_name ?? "—"}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex justify-end gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => openEdit(item)}
-                      >
-                        Open / Edit
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => handleDuplicate(item)}
-                      >
-                        Duplicate
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => handleDelete(item)}
-                      >
-                        Delete
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
+              {paginatedItems.map((item) => {
+                const isArchived = Boolean(item.archived_at);
+                return (
+                  <TableRow key={item.id}>
+                    <TableCell className="font-medium text-foreground">
+                      <span>{item.title}</span>
+                      {isArchived && (
+                        <span className="ml-2 rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground">
+                          Archived
+                        </span>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      {KIND_LABELS[item.kind]}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <div className="flex justify-end gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => openEdit(item)}
+                        >
+                          Open / Edit
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => handleDuplicate(item)}
+                        >
+                          Duplicate
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => handleArchiveToggle(item)}
+                        >
+                          {isArchived ? "Restore" : "Archive"}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => handleDelete(item)}
+                        >
+                          Delete
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
           <div className="px-4 pb-3">
@@ -391,9 +447,7 @@ export function LibraryClient({
           <DialogHeader>
             <DialogTitle>Edit Saved Output</DialogTitle>
             <DialogDescription>
-              {editTarget
-                ? `${KIND_LABELS[editTarget.kind]} · v${editTarget.version}`
-                : ""}
+              {editTarget ? KIND_LABELS[editTarget.kind] : ""}
             </DialogDescription>
           </DialogHeader>
 

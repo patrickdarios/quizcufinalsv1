@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,6 +24,7 @@ import { EmptyState } from "@/components/shared/states";
 import { useToast } from "@/components/shared/toast-provider";
 import { Pagination } from "@/components/shared/pagination";
 import {
+  archiveMaterialAction,
   deleteMaterialAction,
   registerAndExtractMaterialAction,
 } from "./actions";
@@ -39,6 +40,7 @@ export interface MaterialRow {
   size_bytes: number;
   storage_path: string;
   extracted_text: string | null;
+  archived_at: string | null;
   created_at: string;
 }
 
@@ -65,26 +67,42 @@ export function MaterialsClient({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"active" | "archived" | "all">("active");
   const [page, setPage] = useState(1);
   const [viewTarget, setViewTarget] = useState<MaterialRow | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [mcqMaterials, setMcqMaterials] = useState<MaterialRow[]>([]);
   const [codingMaterials, setCodingMaterials] = useState<MaterialRow[]>([]);
 
-  const paginatedMaterials = initialMaterials.slice(
+  const filteredMaterials = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return initialMaterials.filter((item) => {
+      const isArchived = Boolean(item.archived_at);
+      if (statusFilter === "active" && isArchived) return false;
+      if (statusFilter === "archived" && !isArchived) return false;
+      if (!q) return true;
+      return (
+        item.title.toLowerCase().includes(q) ||
+        (item.original_name ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [initialMaterials, search, statusFilter]);
+
+  const paginatedMaterials = filteredMaterials.slice(
     (page - 1) * PAGE_SIZE,
     page * PAGE_SIZE
   );
 
   const allSelected =
-    initialMaterials.length > 0 &&
-    selectedIds.length === initialMaterials.length;
+    filteredMaterials.length > 0 &&
+    filteredMaterials.every((m) => selectedIds.includes(m.id));
 
   function toggleSelectAll() {
     if (allSelected) {
       setSelectedIds([]);
     } else {
-      setSelectedIds(initialMaterials.map((m) => m.id));
+      setSelectedIds(filteredMaterials.map((m) => m.id));
     }
   }
 
@@ -188,6 +206,29 @@ export function MaterialsClient({
     }
   }
 
+  async function handleArchiveToggle(item: MaterialRow) {
+    const shouldArchive = !item.archived_at;
+    setBusy(true);
+    setError(null);
+
+    const res = await archiveMaterialAction(item.id, shouldArchive);
+    setBusy(false);
+
+    if (res.error) {
+      setError(res.error);
+      toast.error(shouldArchive ? "Archive failed" : "Restore failed", res.error);
+      return;
+    }
+
+    setSelectedIds((prev) => prev.filter((id) => id !== item.id));
+    toast.success(
+      shouldArchive ? "Material archived" : "Material restored",
+      shouldArchive
+        ? `"${item.title}" moved to archive.`
+        : `"${item.title}" is active again.`
+    );
+  }
+
   async function handleDelete(item: MaterialRow) {
     setBusy(true);
     setError(null);
@@ -211,7 +252,7 @@ export function MaterialsClient({
         <h1 className="text-xl font-semibold text-foreground">Materials</h1>
         <p className="text-sm text-muted-foreground">
           Upload PDF, DOCX, or PPTX lesson files to extract text for AI exam
-          generation. Select one or multiple files to generate together.
+          generation. Search, filter, archive, or select files to generate together.
         </p>
       </div>
 
@@ -257,6 +298,32 @@ export function MaterialsClient({
         </div>
       </form>
 
+      {/* Search & Status filter */}
+      <div className="flex flex-wrap items-center gap-3">
+        <Input
+          value={search}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPage(1);
+          }}
+          placeholder="Search material title..."
+          className="max-w-xs"
+        />
+        <select
+          value={statusFilter}
+          onChange={(e) => {
+            setStatusFilter(e.target.value as "active" | "archived" | "all");
+            setSelectedIds([]);
+            setPage(1);
+          }}
+          className="flex h-9 rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground"
+        >
+          <option value="active">Active</option>
+          <option value="archived">Archived</option>
+          <option value="all">All statuses</option>
+        </select>
+      </div>
+
       {selectedIds.length > 0 && (
         <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-card p-3">
           <span className="text-xs font-medium text-foreground">
@@ -284,10 +351,18 @@ export function MaterialsClient({
         </div>
       )}
 
-      {initialMaterials.length === 0 ? (
+      {filteredMaterials.length === 0 ? (
         <EmptyState
-          title="No materials uploaded yet"
-          description="Upload a PDF, DOCX, or PPTX file above to start generating questions."
+          title={
+            statusFilter === "archived"
+              ? "No archived materials"
+              : "No materials found"
+          }
+          description={
+            statusFilter === "archived"
+              ? "Archived lesson files will appear here."
+              : "Upload a PDF, DOCX, or PPTX file above or adjust your filters."
+          }
         />
       ) : (
         <div className="rounded-md border border-border bg-card">
@@ -311,6 +386,7 @@ export function MaterialsClient({
             <TableBody>
               {paginatedMaterials.map((item) => {
                 const chars = item.extracted_text?.length ?? 0;
+                const isArchived = Boolean(item.archived_at);
                 return (
                   <TableRow key={item.id}>
                     <TableCell>
@@ -322,7 +398,12 @@ export function MaterialsClient({
                       />
                     </TableCell>
                     <TableCell className="font-medium text-foreground">
-                      {item.title}
+                      <span>{item.title}</span>
+                      {isArchived && (
+                        <span className="ml-2 rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground">
+                          Archived
+                        </span>
+                      )}
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground">
                       {formatBytes(item.size_bytes)}
@@ -364,6 +445,15 @@ export function MaterialsClient({
                           variant="outline"
                           size="sm"
                           disabled={busy}
+                          onClick={() => handleArchiveToggle(item)}
+                        >
+                          {isArchived ? "Restore" : "Archive"}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy}
                           onClick={() => handleDelete(item)}
                         >
                           Delete
@@ -378,7 +468,7 @@ export function MaterialsClient({
           <div className="px-4 pb-3">
             <Pagination
               currentPage={page}
-              totalItems={initialMaterials.length}
+              totalItems={filteredMaterials.length}
               pageSize={PAGE_SIZE}
               onPageChange={setPage}
             />

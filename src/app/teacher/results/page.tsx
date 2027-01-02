@@ -1,23 +1,34 @@
-import { Button } from "@/components/ui/button";
-import { EmptyState } from "@/components/shared/states";
+import { Suspense } from "react";
+import { connection } from "next/server";
+import { LoadingState, EmptyState } from "@/components/shared/states";
+import { fetchTeacherIntegrityEventsAction } from "./actions";
+import { IntegrityMonitorClient } from "./integrity-monitor-client";
+
+async function ResultsLoader() {
+  await connection();
+  const res = await fetchTeacherIntegrityEventsAction();
+  if (!res.ok) {
+    return (
+      <EmptyState
+        title="Could not load integrity events"
+        description={res.error}
+      />
+    );
+  }
+  return (
+    <IntegrityMonitorClient
+      initialEvents={res.events}
+      initialRefreshedAt={res.refreshedAt}
+    />
+  );
+}
 
 export default function TeacherResultsPage() {
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold text-foreground">Results</h1>
-          <p className="text-sm text-muted-foreground">
-            Sample data. AI grading review, integrity flags, and CSV export are wired in M7.
-          </p>
-        </div>
-        <Button disabled variant="outline">Export CSV</Button>
-      </div>
-
-      <EmptyState
-        title="No submissions yet (sample state)"
-        description="Student attempts, review flags, and scores will appear here once exams are posted."
-      />
-    </div>
+    <Suspense
+      fallback={<LoadingState message="Loading integrity monitor..." />}
+    >
+      <ResultsLoader />
+    </Suspense>
   );
 }

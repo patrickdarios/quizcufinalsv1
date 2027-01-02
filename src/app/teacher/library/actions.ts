@@ -22,6 +22,7 @@ export interface GenerationRow {
   version: number;
   payload: Record<string, unknown>;
   model_name: string | null;
+  archived_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -137,6 +138,31 @@ export async function updateGenerationAction(input: {
   if (error) return { ok: false, error: error.message };
 
   revalidatePath("/teacher/library");
+  return { ok: true };
+}
+
+export async function archiveGenerationAction(
+  id: string,
+  archive: boolean
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const auth = await requireTeacher();
+  if (auth.error || !auth.supabase || !auth.userId) {
+    return { ok: false, error: auth.error ?? "Unauthorized." };
+  }
+
+  const { error } = await auth.supabase
+    .from("generations")
+    .update({
+      archived_at: archive ? new Date().toISOString() : null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", id)
+    .eq("teacher_id", auth.userId);
+
+  if (error) return { ok: false, error: error.message };
+
+  revalidatePath("/teacher/library");
+  revalidatePath("/teacher/exams");
   return { ok: true };
 }
 

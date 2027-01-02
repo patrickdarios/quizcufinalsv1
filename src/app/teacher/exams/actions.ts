@@ -20,6 +20,7 @@ export interface ExamRow {
   test_cooldown_seconds: number;
   max_tests: number;
   shuffle_questions: boolean;
+  archived_at: string | null;
   created_at: string;
 }
 
@@ -54,10 +55,6 @@ async function requireTeacher() {
   return { error: null, supabase, userId: userData.user.id };
 }
 
-/**
- * Converts a datetime-local string entered in Philippine Time (Asia/Manila, UTC+8)
- * into a UTC ISO string.
- */
 function manilaToUtcIso(localDateTime: string): string | null {
   const trimmed = localDateTime.trim();
   if (!trimmed) return null;
@@ -105,7 +102,6 @@ export async function createExamFromGenerationAction(input: {
   const title = input.title.trim();
   if (!title) return { ok: false, error: "Exam title cannot be empty." };
 
-  // Fetch the Library generation owned by this teacher
   const { data: gen, error: genErr } = await auth.supabase
     .from("generations")
     .select("*")
@@ -141,7 +137,6 @@ export async function createExamFromGenerationAction(input: {
       return { ok: false, error: "Selected Library item has no questions." };
     }
 
-    // Student-safe snapshot (NO correctIndex or explanation)
     studentContent = {
       questions: rawQuestions.map((q, idx) => ({
         index: idx,
@@ -150,7 +145,6 @@ export async function createExamFromGenerationAction(input: {
       })),
     };
 
-    // Isolated key snapshot
     answerKey = {
       answers: rawQuestions.map((q, idx) => ({
         index: idx,
@@ -208,7 +202,6 @@ export async function createExamFromGenerationAction(input: {
     if (!defaultInstructions) defaultInstructions = promptText;
   }
 
-  // Insert exam snapshot
   const { data: createdExam, error: examErr } = await auth.supabase
     .from("exams")
     .insert({
@@ -220,7 +213,7 @@ export async function createExamFromGenerationAction(input: {
       content: studentContent,
       allowed_languages: allowedLanguages,
       max_points: maxPoints,
-      block_paste: input.blockPaste ?? true,
+      block_paste: kind === "mcq" ? false : (input.blockPaste ?? true),
       test_cooldown_seconds: Math.max(
         0,
         Math.floor(input.testCooldownSeconds ?? 30)
@@ -235,7 +228,6 @@ export async function createExamFromGenerationAction(input: {
     return { ok: false, error: examErr?.message ?? "Failed to create exam." };
   }
 
-  // Insert isolated answer key / rubric snapshot
   const { error: keyErr } = await auth.supabase.from("exam_keys").insert({
     exam_id: createdExam.id,
     teacher_id: auth.userId,
@@ -283,7 +275,6 @@ export async function postExamAction(input: {
     return { ok: false, error: "Close time must be after open time." };
   }
 
-  // Verify exam ownership
   const { data: exam } = await auth.supabase
     .from("exams")
     .select("id")
@@ -353,6 +344,30 @@ export async function updateExamSettingsAction(input: {
   return { ok: true };
 }
 
+export async function archiveExamAction(
+  examId: string,
+  archive: boolean
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const auth = await requireTeacher();
+  if (auth.error || !auth.supabase || !auth.userId) {
+    return { ok: false, error: auth.error ?? "Unauthorized." };
+  }
+
+  const { error } = await auth.supabase
+    .from("exams")
+    .update({
+      archived_at: archive ? new Date().toISOString() : null,
+    })
+    .eq("id", examId)
+    .eq("teacher_id", auth.userId);
+
+  if (error) return { ok: false, error: error.message };
+
+  revalidatePath("/teacher/exams");
+  revalidatePath("/student/exams");
+  return { ok: true };
+}
+
 export async function deleteExamAction(
   examId: string
 ): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -361,14 +376,7 @@ export async function deleteExamAction(
     return { ok: false, error: auth.error ?? "Unauthorized." };
   }
 
-  const locked = await examHasAttempts(auth.supabase, examId);
-  if (locked) {
-    return {
-      ok: false,
-      error: "Cannot delete this exam because students have already started it.",
-    };
-  }
-
+  // Allow deleting even if posted or started (cascades postings/attempts via FK)
   const { error } = await auth.supabase
     .from("exams")
     .delete()
@@ -379,5 +387,6 @@ export async function deleteExamAction(
 
   revalidatePath("/teacher/exams");
   revalidatePath("/student/exams");
+  revalidatePath("/teacher/results");
   return { ok: true };
 }

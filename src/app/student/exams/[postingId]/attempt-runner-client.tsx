@@ -11,6 +11,10 @@ import {
   submitAttemptAction,
   type AttemptRow,
 } from "../actions";
+import {
+  logIntegrityEventAction,
+  type IntegrityEventType,
+} from "../integrity-actions";
 
 const CHOICE_LETTERS = ["A", "B", "C", "D"];
 
@@ -77,7 +81,9 @@ export function AttemptRunnerClient({
 
   const maxTests = exam.max_tests ?? 10;
   const cooldownSeconds = exam.test_cooldown_seconds ?? 30;
-  const [testCount, setTestCount] = useState<number>(initialAttempt.test_count ?? 0);
+  const [testCount, setTestCount] = useState<number>(
+    initialAttempt.test_count ?? 0
+  );
   const [cooldownLeft, setCooldownLeft] = useState<number>(() => {
     if (!initialAttempt.last_test_at || cooldownSeconds <= 0) return 0;
     const elapsed = Math.floor(
@@ -92,6 +98,64 @@ export function AttemptRunnerClient({
     skipped?: boolean;
   } | null>(null);
 
+  const [integrityCount, setIntegrityCount] = useState(0);
+  const [integrityWarning, setIntegrityWarning] = useState<string | null>(null);
+  const lastDepartureRef = useRef<number>(0);
+
+  // Dedupe: count each departure from the exam view once (1.5s window prevents blur+visibilitychange double-count)
+  function recordDeparture(eventType: IntegrityEventType, label: string) {
+    if (attempt.status !== "in_progress") return;
+    const now = Date.now();
+    if (now - lastDepartureRef.current < 1500) return;
+    lastDepartureRef.current = now;
+
+    setIntegrityCount((c) => c + 1);
+    setIntegrityWarning(
+      `Warning: ${label} recorded. This is a flag for your teacher, not proof of cheating.`
+    );
+
+    void logIntegrityEventAction({
+      attemptId: attempt.id,
+      eventType,
+    }).then((res) => {
+      if (res.ok) setIntegrityCount(res.count);
+    });
+  }
+
+  useEffect(() => {
+    if (attempt.status !== "in_progress") return;
+
+    function onVisibilityChange() {
+      if (document.hidden) {
+        recordDeparture("tab_hidden", "Tab hidden");
+      }
+    }
+    function onBlur() {
+      recordDeparture("window_blur", "Window lost focus");
+    }
+    function onFullscreenChange() {
+      if (!document.fullscreenElement) {
+        recordDeparture("fullscreen_exit", "Fullscreen exited");
+      }
+    }
+    function onBeforeUnload() {
+      recordDeparture("page_unload", "Page reload/close");
+    }
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("blur", onBlur);
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    window.addEventListener("beforeunload", onBeforeUnload);
+
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("blur", onBlur);
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attempt.status, attempt.id]);
+
   // Live cooldown countdown for Test button
   useEffect(() => {
     if (cooldownLeft <= 0) return;
@@ -100,7 +164,6 @@ export function AttemptRunnerClient({
     }, 1000);
     return () => clearInterval(t);
   }, [cooldownLeft]);
-
 
   const dirtyRef = useRef(false);
   const autoSubmittedRef = useRef(false);
@@ -162,7 +225,9 @@ export function AttemptRunnerClient({
         return;
       }
       setSaveState("offline");
-      setError("Offline or save failed. Your work is backed up locally and will retry.");
+      setError(
+        "Offline or save failed. Your work is backed up locally and will retry."
+      );
       return;
     }
 
@@ -201,7 +266,10 @@ export function AttemptRunnerClient({
     if (attempt.status !== "in_progress") return;
 
     const timer = setInterval(() => {
-      const ms = Math.max(0, new Date(attempt.deadline_at).getTime() - Date.now());
+      const ms = Math.max(
+        0,
+        new Date(attempt.deadline_at).getTime() - Date.now()
+      );
       setRemainingMs(ms);
       if (ms === 0 && !autoSubmittedRef.current) {
         autoSubmittedRef.current = true;
@@ -274,7 +342,6 @@ export function AttemptRunnerClient({
     } catch {}
   }
 
-
   function handlePaste(e: React.ClipboardEvent) {
     if (exam.block_paste) {
       e.preventDefault();
@@ -282,7 +349,7 @@ export function AttemptRunnerClient({
     }
   }
 
-    async function handleTestCode() {
+  async function handleTestCode() {
     if (testing || attempt.status !== "in_progress") return;
     setTesting(true);
     setError(null);
@@ -343,10 +410,16 @@ export function AttemptRunnerClient({
           </p>
         )}
         <p className="text-xs text-muted-foreground">
-          Your saved work has been recorded. You cannot submit this attempt again.
+          Your saved work has been recorded. You cannot submit this attempt
+          again.
         </p>
         <div>
-          <Button variant="outline" size="sm" nativeButton={false} render={<Link href="/student/exams" />}>
+          <Button
+            variant="outline"
+            size="sm"
+            nativeButton={false}
+            render={<Link href="/student/exams" />}
+          >
             Back to Exams
           </Button>
         </div>
@@ -366,10 +439,17 @@ export function AttemptRunnerClient({
       <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-card p-4">
         <div>
           <h1 className="text-lg font-semibold text-foreground">{exam.title}</h1>
-          <p className="text-xs text-muted-foreground">
-            {exam.type === "mcq" ? "Multiple Choice" : exam.type.toUpperCase()} ·{" "}
-            {exam.max_points} pts
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs text-muted-foreground">
+              {exam.type === "mcq" ? "Multiple Choice" : exam.type.toUpperCase()}{" "}
+              · {exam.max_points} pts
+            </p>
+            {integrityCount > 0 && (
+              <span className="rounded-md border border-amber-500/50 bg-amber-500/10 px-2.5 py-0.5 font-mono text-xs font-medium text-foreground">
+                Flags: {integrityCount}
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
@@ -414,6 +494,15 @@ export function AttemptRunnerClient({
         >
           {error}
         </p>
+      )}
+
+      {integrityWarning && (
+        <div
+          role="alert"
+          className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-xs text-foreground"
+        >
+          {integrityWarning}
+        </div>
       )}
 
       {exam.instructions && (
@@ -589,7 +678,7 @@ export function AttemptRunnerClient({
               }
             />
 
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <div className="flex items-center gap-2">
                 <Button
                   type="button"
@@ -636,7 +725,6 @@ export function AttemptRunnerClient({
           </div>
         </div>
       )}
-
 
       {/* Essay Body */}
       {exam.type === "essay" && (() => {
